@@ -91,10 +91,12 @@ jobs:
         run: |
           ARGS=(--mac --${{ inputs.arch || 'arm64' }} --publish=never)
           if [[ -z "${CSC_LINK:-}" ]]; then
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             export CSC_IDENTITY_AUTO_DISCOVERY=false
-            ARGS+=(-c.mac.notarize=false)
+            ARGS+=(-c.mac.identity=null -c.mac.notarize=false -c.dmg.sign=false)
             echo "[electron] macOS code signing secrets not configured; building unsigned DMG/ZIP."
           elif [[ -z "${APPLE_ID:-}" || -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" || -z "${APPLE_TEAM_ID:-}" ]]; then
+            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             ARGS+=(-c.mac.notarize=false)
             echo "[electron] Apple notarization secrets incomplete; signing without notarization."
           fi
