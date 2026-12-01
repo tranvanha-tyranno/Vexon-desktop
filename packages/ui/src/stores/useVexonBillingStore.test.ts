@@ -61,4 +61,41 @@ describe('useVexonBillingStore', () => {
     });
     expect(useVexonBillingStore.getState().recentDeltas).toHaveLength(1);
   });
+
+  test('retries initial balance load when backend returns 503 during startup', async () => {
+    const originalFetch = globalThis.fetch;
+    let balanceCalls = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/vexon/balance/stream')) {
+        return new Response(null, { status: 501 });
+      }
+      if (url.includes('/api/vexon/balance')) {
+        balanceCalls += 1;
+        if (balanceCalls === 1) {
+          return new Response(JSON.stringify({ ok: false, retryable: true, error: 'OpenCode is not connected yet' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true, signedIn: true, balance: 42.5, unit: 'credit', currency: 'USD' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    const stop = useVexonBillingStore.getState().startRealtime();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_300));
+      expect(balanceCalls).toBeGreaterThanOrEqual(2);
+      expect(useVexonBillingStore.getState().signedIn).toBe(true);
+      expect(useVexonBillingStore.getState().balance).toBe(42.5);
+    } finally {
+      stop();
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

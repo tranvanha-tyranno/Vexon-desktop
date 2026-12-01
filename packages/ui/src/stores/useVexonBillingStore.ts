@@ -82,14 +82,17 @@ const PRICING_TTL_MS = 5 * 60_000;
 const DELTA_VISIBLE_MS = 2_400;
 const POLL_INTERVAL_MS = 6_000;
 const SSE_RETRY_DELAY_MS = 30_000;
+const BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 6_000, 10_000];
 
 let lastPricingLoadedAt = 0;
 let pricingInFlight: Promise<void> | null = null;
-let balanceInFlight: Promise<void> | null = null;
+let balanceInFlight: Promise<boolean> | null = null;
 let activeSubscribers = 0;
 let streamAbortController: AbortController | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let sseRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let bootstrapRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let bootstrapRetryAttempt = 0;
 let deltaCounter = 0;
 const seenTxIds = new Set<string>();
 
@@ -215,6 +218,10 @@ const clearTimers = () => {
     clearTimeout(sseRetryTimer);
     sseRetryTimer = null;
   }
+  if (bootstrapRetryTimer) {
+    clearTimeout(bootstrapRetryTimer);
+    bootstrapRetryTimer = null;
+  }
 };
 
 export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
@@ -301,6 +308,10 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
       pushDelta(diffDelta, nextUnit, nextCurrency, payload.lastTransaction?.model);
     } else if (payload.lastTransaction?.id) {
       rememberTxId(payload.lastTransaction.id);
+    }
+
+    if (activeSubscribers > 0 && !streamAbortController && !pollTimer && get().streamStatus === 'idle') {
+      void connectStream();
     }
   };
 
@@ -408,6 +419,62 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
     }
   };
 
+  const scheduleBootstrapRetry = () => {
+    if (activeSubscribers <= 0 || bootstrapRetryTimer) return;
+    const delay = BOOTSTRAP_RETRY_DELAYS_MS[Math.min(bootstrapRetryAttempt, BOOTSTRAP_RETRY_DELAYS_MS.length - 1)] ?? 10_000;
+    bootstrapRetryAttempt += 1;
+    bootstrapRetryTimer = setTimeout(() => {
+      bootstrapRetryTimer = null;
+      if (activeSubscribers <= 0) return;
+      void bootstrapRealtime();
+    }, delay);
+  };
+
+  const loadBalanceInternal = async (): Promise<boolean> => {
+    if (balanceInFlight) return balanceInFlight;
+    const task = (async (): Promise<boolean> => {
+      set({ isLoadingBalance: true });
+      try {
+        const response = await runtimeFetch('/api/vexon/balance', {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        if (!response.ok) return false;
+        const payload = (await response.json().catch(() => null)) as VexonBalanceResponse | null;
+        if (!payload?.ok) return false;
+        const hadInitial = get().balance !== null;
+        applyBalanceUpdate(payload, hadInitial);
+        return true;
+      } catch {
+        // Best-effort balance load
+        return false;
+      } finally {
+        set({ isLoadingBalance: false });
+      }
+    })();
+
+    balanceInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (balanceInFlight === task) balanceInFlight = null;
+    }
+  };
+
+  const bootstrapRealtime = async () => {
+    const succeeded = await loadBalanceInternal();
+    if (activeSubscribers <= 0) return;
+    if (!succeeded) {
+      scheduleBootstrapRetry();
+      return;
+    }
+    bootstrapRetryAttempt = 0;
+    if (get().signedIn && !streamAbortController && !pollTimer) {
+      void connectStream();
+    }
+  };
+
   return {
     pricing: {},
     pricingCurrency: 'USD',
@@ -471,33 +538,7 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
     },
 
     loadBalance: async () => {
-      if (balanceInFlight) return balanceInFlight;
-      const task = (async () => {
-        set({ isLoadingBalance: true });
-        try {
-          const response = await runtimeFetch('/api/vexon/balance', {
-            method: 'GET',
-            headers: { Accept: 'application/json' },
-            cache: 'no-store',
-          });
-          if (!response.ok) return;
-          const payload = (await response.json().catch(() => null)) as VexonBalanceResponse | null;
-          if (!payload?.ok) return;
-          const hadInitial = get().balance !== null;
-          applyBalanceUpdate(payload, hadInitial);
-        } catch {
-          // Best-effort balance load
-        } finally {
-          set({ isLoadingBalance: false });
-        }
-      })();
-
-      balanceInFlight = task;
-      try {
-        await task;
-      } finally {
-        if (balanceInFlight === task) balanceInFlight = null;
-      }
+      await loadBalanceInternal();
     },
 
     applyRealtimeBalance: (payload) => {
@@ -507,15 +548,13 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
     startRealtime: () => {
       activeSubscribers += 1;
       if (activeSubscribers === 1) {
-        void get().loadBalance().then(() => {
-          if (activeSubscribers > 0 && get().signedIn) {
-            void connectStream();
-          }
-        });
+        bootstrapRetryAttempt = 0;
+        void bootstrapRealtime();
       }
       return () => {
         activeSubscribers = Math.max(0, activeSubscribers - 1);
         if (activeSubscribers === 0) {
+          bootstrapRetryAttempt = 0;
           clearTimers();
           if (streamAbortController) {
             streamAbortController.abort();
@@ -527,6 +566,7 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
     },
 
     resetBalance: () => {
+      bootstrapRetryAttempt = 0;
       clearTimers();
       if (streamAbortController) {
         streamAbortController.abort();

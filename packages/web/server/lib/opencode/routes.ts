@@ -597,20 +597,28 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
-  const readStoredVexonApiKey = async (): Promise<string | null> => {
+  type StoredVexonApiKeyResult =
+    | { status: 'ok'; apiKey: string | null }
+    | { status: 'unavailable'; error: string };
+
+  const readStoredVexonApiKey = async (): Promise<StoredVexonApiKeyResult> => {
     try {
       const { readKeyCredentials } = await getAuthLibrary();
       const credentials = await readKeyCredentials();
-      return findVexonApiKey(credentials);
-    } catch {
-      return null;
+      return { status: 'ok', apiKey: findVexonApiKey(credentials) };
+    } catch (error) {
+      return {
+        status: 'unavailable',
+        error: error instanceof Error ? error.message : 'OpenCode is not connected yet',
+      };
     }
   };
 
   app.get('/api/vexon/pricing', refuseInEnterpriseMode, async (req, res) => {
     try {
       const force = String(req.query.refresh || '').toLowerCase() === 'true';
-      const apiKey = await readStoredVexonApiKey();
+      const keyResult = await readStoredVexonApiKey();
+      const apiKey = keyResult.status === 'ok' ? keyResult.apiKey : null;
       const result = await fetchVexonPricing({ apiKey, force });
       if (!result.ok) {
         return res.status(502).json({ ok: false, error: result.error });
@@ -626,7 +634,15 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
 
   app.get('/api/vexon/balance', refuseInEnterpriseMode, async (_req, res) => {
     try {
-      const apiKey = await readStoredVexonApiKey();
+      const keyResult = await readStoredVexonApiKey();
+      if (keyResult.status === 'unavailable') {
+        return res.status(503).json({
+          ok: false,
+          retryable: true,
+          error: keyResult.error,
+        });
+      }
+      const { apiKey } = keyResult;
       if (!apiKey) {
         return res.json({ ok: true, signedIn: false, balance: null });
       }
@@ -649,7 +665,11 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
   });
 
   app.get('/api/vexon/balance/stream', refuseInEnterpriseMode, async (req, res) => {
-    const apiKey = await readStoredVexonApiKey();
+    const keyResult = await readStoredVexonApiKey();
+    if (keyResult.status === 'unavailable') {
+      return res.status(503).json({ ok: false, retryable: true, error: keyResult.error });
+    }
+    const { apiKey } = keyResult;
     if (!apiKey) {
       return res.status(401).json({ ok: false, signedIn: false, error: 'Not signed in to Vexon' });
     }

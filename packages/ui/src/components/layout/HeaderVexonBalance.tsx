@@ -1,7 +1,9 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { subscribeCredentialChanges } from '@/lib/opencode/integration-catalog';
 import { cn } from '@/lib/utils';
+import { useConfigStore } from '@/stores/useConfigStore';
 import {
   formatVexonBalance,
   formatVexonBalanceDelta,
@@ -10,6 +12,7 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 
 const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ buttonClassName }) => {
+  const isConnected = useConfigStore((state) => state.isConnected);
   const {
     signedIn,
     balance,
@@ -36,7 +39,17 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
     loadPricing: state.loadPricing,
   })));
 
-  React.useEffect(() => startRealtime(), [startRealtime]);
+  React.useEffect(() => {
+    if (!isConnected) return;
+    const stopRealtime = startRealtime();
+    const unsubscribeCredentials = subscribeCredentialChanges(() => {
+      void loadBalance();
+    }, null);
+    return () => {
+      unsubscribeCredentials();
+      stopRealtime();
+    };
+  }, [isConnected, startRealtime, loadBalance]);
 
   if (!signedIn || balance === null) {
     return null;
