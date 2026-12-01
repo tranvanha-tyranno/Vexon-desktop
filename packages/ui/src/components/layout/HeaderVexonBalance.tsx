@@ -11,6 +11,8 @@ import {
 } from '@/stores/useVexonBillingStore';
 import { useShallow } from 'zustand/react/shallow';
 
+const BALANCE_TWEEN_MS = 520;
+
 const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ buttonClassName }) => {
   const isConnected = useConfigStore((state) => state.isConnected);
   const {
@@ -39,6 +41,10 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
     loadPricing: state.loadPricing,
   })));
 
+  const [displayBalance, setDisplayBalance] = React.useState<number | null>(balance);
+  const animatedFromRef = React.useRef<number | null>(balance);
+  const [pulseState, setPulseState] = React.useState<{ id: string; kind: 'credit' | 'debit' } | null>(null);
+
   React.useEffect(() => {
     if (!isConnected) return;
     const stopRealtime = startRealtime();
@@ -51,12 +57,69 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
     };
   }, [isConnected, startRealtime, loadBalance]);
 
+  React.useEffect(() => {
+    if (balance === null) {
+      animatedFromRef.current = null;
+      setDisplayBalance(null);
+      return;
+    }
+    const startValue = animatedFromRef.current;
+    if (startValue === null || Math.abs(balance - startValue) < 1e-9) {
+      animatedFromRef.current = balance;
+      setDisplayBalance(balance);
+      return;
+    }
+
+    const prefersReducedMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      animatedFromRef.current = balance;
+      setDisplayBalance(balance);
+      return;
+    }
+
+    let rafId = 0;
+    const startedAt = performance.now();
+    const diff = balance - startValue;
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startedAt) / BALANCE_TWEEN_MS);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = progress >= 1 ? balance : startValue + diff * eased;
+      animatedFromRef.current = current;
+      setDisplayBalance(current);
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [balance]);
+
+  const latestDelta = recentDeltas[recentDeltas.length - 1] ?? null;
+  const latestDeltaId = latestDelta?.id ?? null;
+  const latestDeltaAmount = latestDelta?.delta ?? null;
+
+  React.useEffect(() => {
+    if (!latestDeltaId || latestDeltaAmount === null) return;
+    const kind: 'credit' | 'debit' = latestDeltaAmount > 0 ? 'credit' : 'debit';
+    setPulseState({ id: latestDeltaId, kind });
+    const timer = window.setTimeout(() => {
+      setPulseState((current) => (current?.id === latestDeltaId ? null : current));
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [latestDeltaId, latestDeltaAmount]);
+
   if (!signedIn || balance === null) {
     return null;
   }
 
   const formattedBalance = formatVexonBalance(balance, balanceUnit, balanceCurrency);
-  const latestDelta = recentDeltas[recentDeltas.length - 1] ?? null;
+  const renderedBalance = formatVexonBalance(displayBalance ?? balance, balanceUnit, balanceCurrency);
 
   return (
     <div className="relative flex items-center" data-vexon-balance="true">
@@ -71,17 +134,21 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
             aria-label={`Vexon balance: ${formattedBalance}`}
             className={cn(
               buttonClassName,
-              'w-auto gap-1.5 px-2 tabular-nums transition-colors',
-              latestDelta && latestDelta.delta < 0 && 'text-[var(--status-error)]',
-              latestDelta && latestDelta.delta > 0 && 'text-[var(--status-success)]',
+              'w-auto gap-1.5 px-2 tabular-nums transition-all duration-300',
+              pulseState?.kind === 'debit' && 'oc-vexon-pill-debit text-[var(--status-error)] bg-[var(--status-error-background)]/65',
+              pulseState?.kind === 'credit' && 'oc-vexon-pill-credit oc-vexon-sheen text-[var(--status-success)] bg-[var(--status-success-background)]/75',
+              !pulseState && latestDelta && latestDelta.delta < 0 && 'text-[var(--status-error)]',
+              !pulseState && latestDelta && latestDelta.delta > 0 && 'text-[var(--status-success)]',
             )}
           >
-            <Icon
-              name="money-dollar-circle"
-              className={cn('size-3.5 shrink-0', isLoadingBalance && 'opacity-70')}
-            />
+            <span key={pulseState?.id ?? 'idle'} className={cn('inline-flex items-center', pulseState && 'oc-vexon-coin-pop')}>
+              <Icon
+                name="money-dollar-circle"
+                className={cn('size-3.5 shrink-0', isLoadingBalance && 'opacity-70')}
+              />
+            </span>
             <span dir="ltr" className="typography-meta font-medium">
-              {formattedBalance}
+              {renderedBalance}
             </span>
             {streamStatus === 'live' ? (
               <span
@@ -118,7 +185,7 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
         </TooltipContent>
       </Tooltip>
 
-      <div className="pointer-events-none absolute inset-e-0 top-full z-50 mt-1 flex flex-col items-end gap-1">
+      <div className="pointer-events-none absolute inset-e-0 top-full z-50 mt-1.5 flex flex-col items-end gap-1">
         {recentDeltas.map((event) => {
           const isDebit = event.delta < 0;
           return (
@@ -126,13 +193,18 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
               key={event.id}
               data-vexon-balance-delta={event.delta}
               className={cn(
-                'oc-vexon-credit-float whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums shadow-sm',
+                'oc-vexon-credit-float inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-tight tabular-nums',
                 isDebit
-                  ? 'border-[var(--status-error)]/30 bg-[var(--status-error-background)] text-[var(--status-error)]'
-                  : 'border-[var(--status-success)]/30 bg-[var(--status-success-background)] text-[var(--status-success)]',
+                  ? 'oc-vexon-credit-float--debit border-[var(--status-error)]/35 text-[var(--status-error)]'
+                  : 'oc-vexon-credit-float--credit oc-vexon-sheen border-[var(--status-success)]/40 text-[var(--status-success)]',
               )}
             >
-              {formatVexonBalanceDelta(event.delta, event.unit, event.currency)}
+              <Icon
+                name={isDebit ? 'arrow-down' : 'arrow-up'}
+                className="size-3 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{formatVexonBalanceDelta(event.delta, event.unit, event.currency)}</span>
             </span>
           );
         })}

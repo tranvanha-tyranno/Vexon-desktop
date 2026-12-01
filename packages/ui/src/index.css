@@ -2883,28 +2883,195 @@ textarea[data-terminal-hidden-input="true"]::placeholder {
   100% { transform: translateX(-100%); }
 }
 
-@keyframes oc-vexon-credit-float {
+@keyframes oc-vexon-credit-debit {
   0% {
     opacity: 0;
-    transform: translateY(-4px) scale(0.92);
+    transform: translateY(-6px) scale(0.84);
+    filter: blur(2px);
   }
-  14% {
+  12% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.06);
+    filter: blur(0);
+  }
+  22% {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
-  72% {
+  74% {
     opacity: 1;
-    transform: translateY(2px) scale(1);
+    transform: translateY(5px) scale(1);
+    filter: blur(0);
   }
   100% {
     opacity: 0;
-    transform: translateY(14px) scale(0.96);
+    transform: translateY(20px) scale(0.92);
+    filter: blur(1.5px);
+  }
+}
+
+@keyframes oc-vexon-credit-topup {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.8);
+    filter: blur(2px);
+  }
+  14% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.1);
+    filter: blur(0);
+  }
+  26% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  74% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.94);
+    filter: blur(1.5px);
+  }
+}
+
+@keyframes oc-vexon-pill-debit {
+  0% {
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-error) 0%, transparent);
+  }
+  25% {
+    transform: translateY(1.5px) scale(0.97);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-error) 22%, transparent);
+  }
+  65% {
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 12px 1px color-mix(in srgb, var(--status-error) 14%, transparent);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-error) 0%, transparent);
+  }
+}
+
+@keyframes oc-vexon-pill-credit {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-success) 0%, transparent);
+  }
+  24% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--status-success) 28%, transparent), 0 0 16px 2px color-mix(in srgb, var(--status-success) 22%, transparent);
+  }
+  58% {
+    transform: scale(0.99);
+    box-shadow: 0 0 14px 1px color-mix(in srgb, var(--status-success) 16%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-success) 0%, transparent);
+  }
+}
+
+@keyframes oc-vexon-coin-pop {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  30% {
+    transform: scale(1.24) rotate(-14deg);
+  }
+  65% {
+    transform: scale(0.95) rotate(8deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes oc-vexon-sheen {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
   }
 }
 
 .oc-vexon-credit-float {
-  animation: oc-vexon-credit-float 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  will-change: transform, opacity;
+  animation: oc-vexon-credit-debit 2.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity, filter;
+}
+
+.oc-vexon-credit-float--debit {
+  animation: oc-vexon-credit-debit 2.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--status-error-background) 92%, var(--background)),
+    color-mix(in srgb, var(--status-error) 14%, var(--background))
+  );
+  box-shadow:
+    0 6px 18px -4px color-mix(in srgb, var(--status-error) 30%, transparent),
+    0 1px 2px color-mix(in srgb, var(--status-error) 18%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.oc-vexon-credit-float--credit {
+  animation: oc-vexon-credit-topup 2.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--status-success-background) 92%, var(--background)),
+    color-mix(in srgb, var(--status-success) 18%, var(--background))
+  );
+  box-shadow:
+    0 6px 20px -4px color-mix(in srgb, var(--status-success) 38%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--status-success) 24%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.oc-vexon-pill-debit {
+  animation: oc-vexon-pill-debit 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oc-vexon-pill-credit {
+  animation: oc-vexon-pill-credit 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oc-vexon-coin-pop {
+  animation: oc-vexon-coin-pop 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oc-vexon-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.oc-vexon-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  animation: oc-vexon-sheen 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oc-vexon-credit-float,
+  .oc-vexon-credit-float--debit,
+  .oc-vexon-credit-float--credit,
+  .oc-vexon-pill-debit,
+  .oc-vexon-pill-credit,
+  .oc-vexon-coin-pop,
+  .oc-vexon-sheen::after {
+    animation-duration: 0.01ms !important;
+  }
 }
 
 .marquee-text {

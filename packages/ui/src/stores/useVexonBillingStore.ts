@@ -79,7 +79,7 @@ interface VexonBillingState {
 }
 
 const PRICING_TTL_MS = 5 * 60_000;
-const DELTA_VISIBLE_MS = 2_400;
+const DELTA_VISIBLE_MS = 2_800;
 const POLL_INTERVAL_MS = 6_000;
 const SSE_RETRY_DELAY_MS = 30_000;
 const BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 6_000, 10_000];
