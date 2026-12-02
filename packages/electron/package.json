@@ -143,14 +143,13 @@
       "icon": "resources/icons/icon.icns",
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "extendInfo": {
-        "CFBundleIconName": "AppIcon",
-        "NSLocalNetworkUsageDescription": "OpenChamber needs access to devices and services on your local network.",
-        "NSAppleEventsUsageDescription": "Lets commands that you or an agent run in OpenChamber control other apps.",
-        "NSCalendarsUsageDescription": "Lets commands that you or an agent run in OpenChamber use your calendars.",
-        "NSCalendarsFullAccessUsageDescription": "Lets commands that you or an agent run in OpenChamber use your calendars.",
-        "NSCalendarsWriteOnlyAccessUsageDescription": "Lets commands that you or an agent run in OpenChamber add events to your calendars.",
-        "NSRemindersUsageDescription": "Lets commands that you or an agent run in OpenChamber use your reminders.",
-        "NSRemindersFullAccessUsageDescription": "Lets commands that you or an agent run in OpenChamber use your reminders."
+        "NSLocalNetworkUsageDescription": "Vexon needs access to devices and services on your local network.",
+        "NSAppleEventsUsageDescription": "Lets commands that you or an agent run in Vexon control other apps.",
+        "NSCalendarsUsageDescription": "Lets commands that you or an agent run in Vexon use your calendars.",
+        "NSCalendarsFullAccessUsageDescription": "Lets commands that you or an agent run in Vexon use your calendars.",
+        "NSCalendarsWriteOnlyAccessUsageDescription": "Lets commands that you or an agent run in Vexon add events to your calendars.",
+        "NSRemindersUsageDescription": "Lets commands that you or an agent run in Vexon use your reminders.",
+        "NSRemindersFullAccessUsageDescription": "Lets commands that you or an agent run in Vexon use your reminders."
       },
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
@@ -212,22 +211,18 @@
     "dmg": {
       "sign": true,
       "title": "${productName} ${version}",
-      "backgroundColor": "#FFFCF0",
+      "background": "resources/macos/dmg-background.png",
       "iconSize": 100,
       "iconTextSize": 13,
-      "window": {
-        "width": 540,
-        "height": 340
-      },
       "contents": [
         {
-          "x": 180,
-          "y": 140,
+          "x": 185,
+          "y": 186,
           "type": "file"
         },
         {
-          "x": 360,
-          "y": 140,
+          "x": 475,
+          "y": 186,
           "type": "link",
           "path": "/Applications"
         }

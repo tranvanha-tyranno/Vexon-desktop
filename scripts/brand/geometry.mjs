@@ -1,112 +1,98 @@
-// The OpenChamber mark as code: every drawing of the logo is built here.
+// The Vexon mark as code: every drawing of the logo is built here.
 //
-// Units are the cube's own: half-width 41.568, half-height 48, centred on the
-// origin. The roof is the rhombus around (0, -24); the tiers are smaller
-// rhombi with the same centre.
-
-const HX = 41.568;
-const ROOF_HY = 24;
-const ROOF_CY = -24;
+// Units are centred on the origin within [-48, 48] vertically: a pointy-top
+// rounded hexagon (deep midnight navy #122438) holding a rounded uppercase V
+// (ice-white #e2edf5).
 
 const fmt = (n) => Number(n.toFixed(3)).toString();
 
-const polygon = (points) => `M${points.map(([x, y]) => `${fmt(x)} ${fmt(y)}`).join(' L')} Z`;
-
-const rhombusPoints = (scale, { cx = 0, cy = ROOF_CY, hx = HX, hy = ROOF_HY } = {}) => [
-  [cx, cy - hy * scale],
-  [cx + hx * scale, cy],
-  [cx, cy + hy * scale],
-  [cx - hx * scale, cy],
-];
-
-/** Roof rhombus, or a tier inside it, at `scale` of the roof. */
-export const rhombus = (scale, frame) => polygon(rhombusPoints(scale, frame));
-
-/** The same rhombus wound the other way, to cut a hole with the nonzero rule. */
-const rhombusReversed = (scale, frame) => {
-  const [top, right, bottom, left] = rhombusPoints(scale, frame);
-  return polygon([top, left, bottom, right]);
+export const VEXON_COLORS = {
+  hex: '#122438',
+  v: '#e2edf5',
+  tileBg: '#dcebf4',
 };
 
-/** A ring between two rhombi of the same centre. */
-const rhombusRing = (outer, inner, frame) => `${rhombus(outer, frame)} ${rhombusReversed(inner, frame)}`;
+// Pointy-top rounded hexagon: circumradius R = 51.734, corner arc r = 24.134,
+// vertical extent [-48, 48], horizontal extent [-44.803, 44.803], wound clockwise.
+const HEX_PATH =
+  'M -12.067 -44.765 A 24.134 24.134 0 0 1 12.067 -44.765 ' +
+  'L 32.736 -32.832 A 24.134 24.134 0 0 1 44.803 -11.933 ' +
+  'L 44.803 11.933 A 24.134 24.134 0 0 1 32.736 32.832 ' +
+  'L 12.067 44.765 A 24.134 24.134 0 0 1 -12.067 44.765 ' +
+  'L -32.736 32.832 A 24.134 24.134 0 0 1 -44.803 11.933 ' +
+  'L -44.803 -11.933 A 24.134 24.134 0 0 1 -32.736 -32.832 Z';
 
-const SHELL_PATHS = [
-  'M0 -48 L-41.568 -24 L0 0 L41.568 -24 Z',
-  'M-41.568 -24 L-41.568 24 L0 48 L41.568 24 L41.568 -24',
-  'M0 0 L0 48',
-];
-// Inner shading of the open shell: the triangles of the back walls a viewer
-// sees through the missing front walls.
-const LEFT_SHADE = 'M-41.568 -24 L-41.568 24 L0 0 Z';
-const RIGHT_SHADE = 'M41.568 -24 L0 0 L41.568 24 Z';
-const FLOOR_SHADE = 'M0 0 L-41.568 24 L0 48 L41.568 24 Z';
-const OUTER_HEXAGON = 'M0 -51.12 L44.27 -25.56 L44.27 25.56 L0 51.12 L-44.27 25.56 L-44.27 -25.56 Z';
+// Centerline of the V mark (round caps & round join, stroke-width 11.904).
+const V_PATH = 'M -20.16 -16.8 L 0 18.24 L 20.16 -16.8';
+const V_STROKE = 11.904;
 
-/** Tier scales, outer to core. */
-export const TIER_SCALES = [0.8, 0.58, 0.36];
+// Closed outline of the V mark, wound counter-clockwise so combining it with
+// HEX_PATH cuts out the V under both nonzero and evenodd fill rules.
+const V_OUTLINE_CCW =
+  'M -15.001 -19.768 A 5.952 5.952 0 0 0 -25.319 -13.832 ' +
+  'L -5.159 21.208 A 5.952 5.952 0 0 0 5.159 21.208 ' +
+  'L 25.319 -13.832 A 5.952 5.952 0 0 0 15.001 -19.768 ' +
+  'L 0 6.305 Z';
 
-const shellStrokes = (color, width) => (
-  `<g fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round">`
-  + SHELL_PATHS.map((d) => `<path d="${d}"/>`).join('')
-  + '</g>'
-);
+// Closed outline of the V mark, wound clockwise (for standalone filled V).
+const V_OUTLINE_CW =
+  'M -15.001 -19.768 L 0 6.305 L 15.001 -19.768 ' +
+  'A 5.952 5.952 0 0 1 25.319 -13.832 ' +
+  'L 5.159 21.208 A 5.952 5.952 0 0 1 -5.159 21.208 ' +
+  'L -25.319 -13.832 A 5.952 5.952 0 0 1 -15.001 -19.768 Z';
 
-const wallGradients = (idPrefix, color, strength) => {
-  const stop = (offset, opacity) => `<stop offset="${offset}" stop-color="${color}" stop-opacity="${fmt(opacity * strength)}"/>`;
-  return (
-    `<linearGradient id="${idPrefix}l" gradientUnits="userSpaceOnUse" x1="-42" y1="-20" x2="-2" y2="12">${stop(0, 0.08)}${stop(0.72, 0.46)}${stop(1, 0.64)}</linearGradient>`
-    + `<linearGradient id="${idPrefix}r" gradientUnits="userSpaceOnUse" x1="40" y1="3" x2="3" y2="-16">${stop(0, 0.23)}${stop(0.68, 0.56)}${stop(1, 0.72)}</linearGradient>`
-  );
-};
+const COMBINED_MARK_PATH = `${HEX_PATH} ${V_OUTLINE_CCW}`;
 
-// Light pooling on the floor the open front shows; the app icon only.
-const floorGradient = (id, color, strength) => {
-  const stop = (offset, opacity) => `<stop offset="${offset}" stop-color="${color}" stop-opacity="${fmt(opacity * strength)}"/>`;
-  return `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="-13" cy="34" r="54" gradientTransform="translate(-13 34) rotate(-24) scale(1 0.7) translate(13 -34)">${stop(0, 0.015)}${stop(0.76, 0.19)}${stop(1, 0.35)}</radialGradient>`;
+// Transform an SVG path containing only M, L, A, Z commands by scale and translate.
+const transformPath = (d, scale, tx, ty) => {
+  const tokens = d.match(/[MLAZ]|-?\d+(?:\.\d+)?/g) ?? [];
+  const out = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const cmd = tokens[i++];
+    if (cmd === 'Z') {
+      out.push('Z');
+    } else if (cmd === 'M' || cmd === 'L') {
+      const x = Number(tokens[i++]) * scale + tx;
+      const y = Number(tokens[i++]) * scale + ty;
+      out.push(`${cmd} ${fmt(x)} ${fmt(y)}`);
+    } else if (cmd === 'A') {
+      const rx = Number(tokens[i++]) * scale;
+      const ry = Number(tokens[i++]) * scale;
+      const rot = tokens[i++];
+      const large = tokens[i++];
+      const sweep = tokens[i++];
+      const x = Number(tokens[i++]) * scale + tx;
+      const y = Number(tokens[i++]) * scale + ty;
+      out.push(`A ${fmt(rx)} ${fmt(ry)} ${rot} ${large} ${sweep} ${fmt(x)} ${fmt(y)}`);
+    }
+  }
+  return out.join(' ');
 };
 
 // ---------------------------------------------------------------------------
-// In-app logo: the open shell in one colour (the theme's text colour), wall
-// shading, a faint roof and three tiers. Shown on every splash, About, sign-in
-// and empty state.
+// In-app logo: single-colour silhouette (theme foreground) with the V cut out.
+// Shown on every splash, About, sign-in and empty state.
 
-/** Resting tier opacities, outer to core, and while each tier is lit. */
-export const FLAT_TIER_OPACITY = [0.22, 0.27, 0.85];
-export const FLAT_TIER_REST = [0.12, 0.15, 0.38];
-export const FLAT_TIER_LIT = [0.55, 0.48, 0.85];
-const FLAT_ROOF_OPACITY = 0.08;
-const FLAT_STROKE = 2.2;
-const FLAT_WALL_STRENGTH = 0.31;
+export const FLAT_TIER_OPACITY = [1];
+export const FLAT_TIER_REST = [0.65];
+export const FLAT_TIER_LIT = [1];
 
 export const FLAT_LOGO = {
   viewBox: '-50 -50 100 100',
-  leftShade: LEFT_SHADE,
-  rightShade: RIGHT_SHADE,
-  roof: rhombus(1),
-  roofOpacity: FLAT_ROOF_OPACITY,
-  tiers: TIER_SCALES.map((scale) => rhombus(scale)),
-  shell: SHELL_PATHS,
-  stroke: FLAT_STROKE,
-  wallStrength: FLAT_WALL_STRENGTH,
-  wallStops: {
-    left: { x1: -42, y1: -20, x2: -2, y2: 12, stops: [[0, 0.08], [0.72, 0.46], [1, 0.64]] },
-    right: { x1: 40, y1: 3, x2: 3, y2: -16, stops: [[0, 0.23], [0.68, 0.56], [1, 0.72]] },
-  },
+  hexPath: HEX_PATH,
+  vPath: V_PATH,
+  vStroke: V_STROKE,
+  vOutline: V_OUTLINE_CW,
+  combinedPath: COMBINED_MARK_PATH,
 };
 
 /**
  * Inner markup of the in-app logo for a `viewBox="-50 -50 100 100"` svg.
- * `color` is any SVG paint (`currentColor`, a CSS variable). Tier paths carry
- * `data-tier` (0 outer .. 2 core) so a page script can light them in turn.
+ * `color` is any SVG paint (`currentColor`, a CSS variable).
  */
-export const flatLogoInner = ({ color = 'currentColor', idPrefix = 'oc-logo-' } = {}) => (
-  `<defs>${wallGradients(idPrefix, color, FLAT_WALL_STRENGTH)}</defs>`
-  + `<path d="${LEFT_SHADE}" fill="url(#${idPrefix}l)"/>`
-  + `<path d="${RIGHT_SHADE}" fill="url(#${idPrefix}r)"/>`
-  + `<path d="${rhombus(1)}" fill="${color}" fill-opacity="${FLAT_ROOF_OPACITY}"/>`
-  + TIER_SCALES.map((scale, i) => `<path data-tier="${i}" d="${rhombus(scale)}" fill="${color}" fill-opacity="${FLAT_TIER_OPACITY[i]}"/>`).join('')
-  + shellStrokes(color, FLAT_STROKE)
+export const flatLogoInner = ({ color = 'currentColor' } = {}) => (
+  `<path data-tier="0" d="${COMBINED_MARK_PATH}" fill="${color}" fill-rule="evenodd"/>`
 );
 
 export const flatLogoSvg = ({ color, size = 512 }) => (
@@ -116,32 +102,20 @@ export const flatLogoSvg = ({ color, size = 512 }) => (
 );
 
 // ---------------------------------------------------------------------------
-// Icon without a tile: Windows, Linux, the VS Code Marketplace, and on a black
-// square for phone home screens. The open shell of the dark app icon: the
-// cube's inside is dark grey, the back walls and floor show through the open
-// front with the same shading, opaque grey tiers, white edges, and a thin
-// black outer outline so it reads on light and dark taskbars alike.
+// Icon without a tile: Windows, Linux, VS Code Marketplace, and on an ice-blue
+// square for phone home screens and PWA.
 
 const NO_TILE = {
-  outline: '#000000',
-  inside: '#2a2b2f',
-  tiers: ['#787a80', '#9fa1a6', '#d4d5d8'],
-  tierOpacity: 0.85,
-  edge: '#f5f5f7',
+  inside: VEXON_COLORS.hex,
+  edge: VEXON_COLORS.v,
 };
-const CUBE_SILHOUETTE = 'M0 -48 L41.568 -24 L41.568 24 L0 48 L-41.568 24 L-41.568 -24 Z';
 
 const noTileInner = (colors) => (
-  `<defs>${wallGradients('nt-', 'white', 0.55)}${floorGradient('nt-f', 'white', 0.55)}</defs>`
-  + `<path d="${OUTER_HEXAGON}" fill="none" stroke="${colors.outline}" stroke-width="3.1" stroke-linejoin="round"/>`
-  + `<path d="${CUBE_SILHOUETTE}" fill="${colors.inside}"/>`
-  + `<path d="${LEFT_SHADE}" fill="url(#nt-l)"/><path d="${RIGHT_SHADE}" fill="url(#nt-r)"/><path d="${FLOOR_SHADE}" fill="url(#nt-f)"/>`
-  + TIER_SCALES.map((scale, i) => `<path d="${rhombus(scale)}" fill="${colors.tiers[i]}" fill-opacity="${colors.tierOpacity}"/>`).join('')
-  + shellStrokes(colors.edge, 2.6)
+  `<path d="${HEX_PATH}" fill="${colors.inside}"/>`
+  + `<path d="${V_PATH}" fill="none" stroke="${colors.edge}" stroke-width="${V_STROKE}" stroke-linecap="round" stroke-linejoin="round"/>`
 );
 
-// Construction tape across the lower cube, the full width of a picture `view`
-// units wide: marks an unpackaged development copy.
+// Construction tape across the lower icon: marks an unpackaged development copy.
 const devTape = (view) => {
   const stripe = view * 0.0625;
   return (
@@ -157,9 +131,8 @@ export const devTapeSvg = ({ size = 1024 } = {}) => (
 );
 
 /**
- * `cubeShare` is the cube's height as a share of the square (1 = touches the
- * edges). `background` fills the square; `tape` adds the development-copy tape;
- * `colors` repaints the cube (Canary's blue).
+ * `cubeShare` is the mark's height as a share of the square (1 = nearly touches
+ * the edges). `background` fills the square; `tape` adds the dev-copy tape.
  */
 export const noTileIconSvg = ({ size = 1024, background = null, cubeShare = 1, tape = false, colors = NO_TILE } = {}) => {
   const view = 106 / cubeShare;
@@ -172,47 +145,47 @@ export const noTileIconSvg = ({ size = 1024, background = null, cubeShare = 1, t
   );
 };
 
+/** macOS squircle-tile icon for .icns generation. */
+export const macTileIconSvg = ({ size = 1024 } = {}) => {
+  // Standard macOS icon sits at 824x824 centered inside 1024x1024 with rx ~185.
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 1024 1024">`
+    + `<rect x="100" y="100" width="824" height="824" rx="185" fill="${VEXON_COLORS.tileBg}"/>`
+    + `<g transform="translate(512 512) scale(6.2)">`
+    + noTileInner(NO_TILE)
+    + '</g></svg>\n'
+  );
+};
+
 // ---------------------------------------------------------------------------
 // Small glyph, one colour: menu bar, favicon, VS Code, model picker, Android
-// notification and themed icon. Drawn on a 32 grid: the cube outline and two
-// roof rings (outer faint, inner strong) around an empty centre.
+// notification and themed icon. Drawn on a 32 grid.
 
-const GLYPH_FRAME = { cx: 16, cy: 9.375, hx: 12.5, hy: 6.875 };
+const GLYPH_SCALE = 0.295; // 96 * 0.295 = 28.32 px inside 32x32
+export const GLYPH_HEX_PATH = transformPath(HEX_PATH, GLYPH_SCALE, 16, 16);
+export const GLYPH_V_OUTLINE_CCW = transformPath(V_OUTLINE_CCW, GLYPH_SCALE, 16, 16);
+export const GLYPH_COMBINED_PATH = `${GLYPH_HEX_PATH} ${GLYPH_V_OUTLINE_CCW}`;
+
 export const GLYPH_STROKE = 1.4;
-const GLYPH_SHELL = [
-  'M16 2.5 L28.5 9.375 L28.5 23 L16 30 L3.5 23 L3.5 9.375 Z',
-  'M3.5 9.375 L16 16.25 L28.5 9.375',
-  'M16 16.25 L16 30',
-];
-const GLYPH_WALLS = 'M3.5 9.375 L16 16.25 L16 30 L3.5 23 Z M28.5 9.375 L16 16.25 L16 30 L28.5 23 Z';
-export const GLYPH_RING_OPACITY = [0.3, 0.75];
-
-// Two rings that only touch leave an anti-aliased seam between them, which
-// shows as a dark line once both are nearly opaque (the busy breath). So the
-// outer opacity is one band across both rings, and the inner ring is laid
-// over it with whatever opacity makes the two together reach its own.
-const GLYPH_BAND = rhombusRing(0.8, 0.36, GLYPH_FRAME);
-const GLYPH_INNER_RING = rhombusRing(0.58, 0.36, GLYPH_FRAME);
-const overlayOpacity = (base, target) => (base >= 1 ? 0 : 1 - (1 - target) / (1 - base));
+export const GLYPH_RING_OPACITY = [1, 1];
+export const GLYPH_UNSEEN_WALLS = 0.6;
 
 /**
- * Inner markup of the glyph on a 32 grid. `walls` fills the side walls (the
- * menu bar's "unread" state); `rings` overrides the outer and inner ring
- * opacities (the busy breath).
+ * Inner markup of the glyph on a 32 grid.
+ * `rings` modulates opacity for the menu bar busy breath; `walls` adds a
+ * subtle unread indicator dot at the top-right.
  */
-export const glyphInner = ({ color = 'currentColor', stroke = GLYPH_STROKE, walls = 0, rings = GLYPH_RING_OPACITY } = {}) => (
-  (walls ? `<path d="${GLYPH_WALLS}" fill="${color}" fill-opacity="${fmt(walls)}"/>` : '')
-  + `<g fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linejoin="round" stroke-linecap="round">`
-  + GLYPH_SHELL.map((d) => `<path d="${d}"/>`).join('')
-  + '</g>'
-  + `<path d="${GLYPH_BAND}" fill="${color}" fill-opacity="${fmt(rings[0])}"/>`
-  + `<path d="${GLYPH_INNER_RING}" fill="${color}" fill-opacity="${fmt(overlayOpacity(rings[0], rings[1]))}"/>`
-);
+export const glyphInner = ({ color = 'currentColor', walls = 0, rings = GLYPH_RING_OPACITY } = {}) => {
+  const opacity = rings ? rings[0] : 1;
+  const opacityAttr = opacity < 1 ? ` fill-opacity="${fmt(opacity)}"` : '';
+  const dot = walls ? `<circle cx="27.5" cy="4.5" r="3" fill="${color}"/>` : '';
+  return `<path d="${GLYPH_COMBINED_PATH}" fill="${color}" fill-rule="evenodd"${opacityAttr}/>${dot}`;
+};
 
-/** `zoom` enlarges the glyph inside its square, around the cube's centre. */
+/** `zoom` enlarges the glyph inside its square, around its centre. */
 export const glyphSvg = ({ size = 32, style = '', zoom = 1, ...options } = {}) => {
   const side = 32 / zoom;
-  const view = zoom === 1 ? '0 0 32 32' : `${fmt(16 - side / 2)} ${fmt(16.25 - side / 2)} ${fmt(side)} ${fmt(side)}`;
+  const view = zoom === 1 ? '0 0 32 32' : `${fmt(16 - side / 2)} ${fmt(16 - side / 2)} ${fmt(side)} ${fmt(side)}`;
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${view}">`
     + style + glyphInner(options)
@@ -220,62 +193,41 @@ export const glyphSvg = ({ size = 32, style = '', zoom = 1, ...options } = {}) =
   );
 };
 
-// The menu bar slot is 18 pt; the old cube filled it edge to edge, and the
-// thinner glyph next to other menu bar icons looked small at the 32 grid.
 export const MENU_BAR_GLYPH_ZOOM = 1.05;
 
-/**
- * The glyph for an SF Symbol: symbols are one colour, so the two rings become
- * one solid ring, and the strokes are bolder to hold up at symbol sizes.
- */
+/** The glyph for an SF Symbol (solid black on 32x32 grid). */
 export const glyphSymbolSvg = () => (
   '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">'
-  + '<g fill="none" stroke="#000000" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">'
-  + GLYPH_SHELL.map((d) => `<path d="${d}"/>`).join('')
-  + '</g>'
-  // The ring reaches under the roof edge, so no seam shows between them.
-  + `<path d="${rhombusRing(0.9, 0.36, GLYPH_FRAME)}" fill="#000000"/>`
+  + `<path d="${GLYPH_COMBINED_PATH}" fill="#000000" fill-rule="evenodd"/>`
   + '</svg>\n'
 );
 
 /** Menu bar busy breath: frame `i` of 16, eased in and out. */
 export const glyphBreathRings = (i) => {
-  const e = 0.1 + 0.9 * (1 - Math.cos((Math.PI * i) / 15)) / 2;
-  return [GLYPH_RING_OPACITY[0] + 0.6 * e, GLYPH_RING_OPACITY[1] + 0.25 * e];
+  const e = 0.45 + 0.55 * (1 - Math.cos((Math.PI * i) / 15)) / 2;
+  return [e, e];
 };
-export const GLYPH_UNSEEN_WALLS = 0.6;
 
 // ---------------------------------------------------------------------------
 // macOS and iOS app icon: an Icon Composer document. Layer art is white on a
-// transparent 1024 canvas; colour comes from the document, so Clear and Tinted
-// get real layers to work with.
+// transparent 1024 canvas; colour comes from the document.
 
 const LAYER_SCALE = 6.6;
-const layerSvg = (inner, defs = '') => (
-  `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>${defs}</defs>`
+const layerSvg = (inner) => (
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">`
   + `<g transform="translate(512 512) scale(${LAYER_SCALE})">${inner}</g></svg>`
 );
 
-export const appIconLayerSvgs = () => {
-  const tier = (scale, opacity) => layerSvg(`<path d="${rhombus(scale)}" fill="white" fill-opacity="${opacity}"/>`);
-  const restingTiers = [0.3, 0.55, 0.95];
-  return {
-    'shell.png': layerSvg(
-      `<path d="${LEFT_SHADE}" fill="url(#l)"/><path d="${RIGHT_SHADE}" fill="url(#r)"/><path d="${FLOOR_SHADE}" fill="url(#f)"/>${shellStrokes('white', 2.6)}`,
-      wallGradients('', 'white', 0.55) + floorGradient('f', 'white', 0.55),
-    ),
-    'roof.png': layerSvg(`<path d="${rhombus(1)}" fill="white" fill-opacity="0"/>`),
-    ...Object.fromEntries(TIER_SCALES.map((scale, i) => [`tier${i}.png`, tier(scale, restingTiers[i])])),
-    ...Object.fromEntries(TIER_SCALES.map((scale, i) => [`ttier${i}.png`, tier(scale, 1)])),
-  };
-};
+export const appIconLayerSvgs = () => ({
+  'hex.png': layerSvg(`<path d="${HEX_PATH}" fill="white"/>`),
+  'mark-v.png': layerSvg(`<path d="${V_PATH}" fill="none" stroke="white" stroke-width="${V_STROKE}" stroke-linecap="round" stroke-linejoin="round"/>`),
+});
 
-/** A solid fill, for every appearance or for the named one. */
 const solid = (rgb, appearance) => {
   const value = { solid: `srgb:${rgb.map((c) => c.toFixed(5)).join(',')},1.00000` };
   return appearance ? { appearance, value } : { value };
 };
-const position = () => [{ idiom: 'square', value: { scale: 1.15, 'translation-in-points': [-0.65, -3.25] } }];
+const position = () => [{ idiom: 'square', value: { scale: 1.0, 'translation-in-points': [0, 0] } }];
 const layer = (name, { glass, opacity = [{ value: 1 }], fill }) => ({
   'image-name': `${name}.png`,
   name,
@@ -285,51 +237,32 @@ const layer = (name, { glass, opacity = [{ value: 1 }], fill }) => ({
   'fill-specializations': fill,
 });
 
-/**
- * The Icon Composer document. Light Default: light tile, flat grey shell
- * lines and grey tiers. Dark: near-black tile, white glass shell, opaque grey
- * tiers. Clear and Tinted (the `tinted` appearance): white glass shell, opaque
- * tiers in violets, which the system turns into separate tones.
- * Layers hidden in an appearance keep glass off there, or they still show.
- */
 export const appIconDocument = () => {
-  const white = [0.96, 0.96, 0.97];
-  const lineGrey = [0.22, 0.22, 0.23];
-  const tierGrey = [0.42, 0.42, 0.43];
-  const darkTierGreys = [0.47, 0.62, 0.8];
-  const tintedTiers = [[120 / 255, 98 / 255, 230 / 255], [160 / 255, 142 / 255, 245 / 255], [205 / 255, 196 / 255, 1]];
-  const shellFill = [solid(lineGrey), solid(white, 'dark'), solid(white, 'tinted')];
-  const shellGlass = [{ value: false }, { appearance: 'dark', value: true }, { appearance: 'tinted', value: true }];
-  const lightOnly = [{ value: 1 }, { appearance: 'dark', value: 0 }, { appearance: 'tinted', value: 0 }];
-  const lightHidden = [{ value: 0 }, { appearance: 'dark', value: 0.85 }, { appearance: 'tinted', value: 0.85 }];
-  const restingTiers = [2, 1, 0].map((i) => layer(`tier${i}`, {
-    glass: [{ value: true }],
-    opacity: lightOnly,
-    fill: [solid(tierGrey), solid(white, 'dark'), solid(white, 'tinted')],
-  }));
-  const solidTiers = [2, 1, 0].map((i) => layer(`ttier${i}`, {
-    glass: shellGlass,
-    opacity: lightHidden,
-    fill: [solid(tintedTiers[i]), solid([darkTierGreys[i], darkTierGreys[i], darkTierGreys[i] + 0.01], 'dark')],
-  }));
+  const tileLight = [220 / 255, 235 / 255, 244 / 255]; // #dcebf4
+  const tileDark = [11 / 255, 22 / 255, 34 / 255];     // #0b1622
+  const hexNavy = [18 / 255, 36 / 255, 56 / 255];      // #122438
+  const vIce = [226 / 255, 237 / 255, 245 / 255];      // #e2edf5
+  const hexGlass = [{ value: false }, { appearance: 'dark', value: true }, { appearance: 'tinted', value: true }];
+  const vGlass = [{ value: false }, { appearance: 'dark', value: true }, { appearance: 'tinted', value: true }];
   return {
     'fill-specializations': [
-      { value: { 'automatic-gradient': 'srgb:0.95000,0.95000,0.96000,1.00000' } },
-      solid([0.075, 0.075, 0.085], 'dark'),
+      solid(tileLight),
+      solid(tileDark, 'dark'),
     ],
     groups: [
       {
-        layers: [...solidTiers, ...restingTiers],
-        shadow: { kind: 'layer-color', opacity: 0.5 },
-        translucency: { enabled: true, value: 0.35 },
-      },
-      {
         layers: [
-          layer('shell', { glass: shellGlass, fill: shellFill }),
-          layer('roof', { glass: shellGlass, fill: shellFill }),
+          layer('mark-v', {
+            glass: vGlass,
+            fill: [solid(vIce), solid(vIce, 'dark'), solid(vIce, 'tinted')],
+          }),
+          layer('hex', {
+            glass: hexGlass,
+            fill: [solid(hexNavy), solid(hexNavy, 'dark'), solid(hexNavy, 'tinted')],
+          }),
         ],
-        shadow: { kind: 'neutral', opacity: 0.5 },
-        translucency: { enabled: true, value: 0.5 },
+        shadow: { kind: 'neutral', opacity: 0.35 },
+        translucency: { enabled: true, value: 0.35 },
       },
     ],
     'supported-platforms': { circles: ['watchOS'], squares: 'shared' },

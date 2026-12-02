@@ -22,11 +22,10 @@ const render = (element: React.ReactElement) => act(async () => {
 const advance = (ms: number) => act(async () => {
   jest.advanceTimersByTime(ms);
 });
-const tierOpacities = (logo = 0) => {
+const markOpacity = (logo = 0) => {
   const svg = host.querySelectorAll('svg')[logo];
-  return ART.tiers.map((path) => Number(svg.querySelector(`path[d="${path}"]`)?.getAttribute('fill-opacity')));
+  return Number(svg.querySelector(`path[d="${ART.combinedPath}"]`)?.getAttribute('fill-opacity'));
 };
-const litPattern = (lit: number) => ART.tiers.map((_, index) => (index === lit ? ART.tierLit[index] : ART.tierRest[index]));
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -41,33 +40,24 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
-test('a still logo shows its tiers at their resting opacity', async () => {
+test('a still logo renders the Vexon mark at full resting opacity', async () => {
   await render(<OpenChamberLogo />);
-  expect(tierOpacities()).toEqual([...ART.tierOpacity]);
+  expect(markOpacity()).toBe(ART.tierOpacity[0]);
 
   await advance(3000);
-  expect(tierOpacities()).toEqual([...ART.tierOpacity]);
+  expect(markOpacity()).toBe(ART.tierOpacity[0]);
 });
 
-test('a loading logo lights one tier at a time, outer to core, once a second', async () => {
+test('a loading logo pulses opacity once a second', async () => {
   await render(<OpenChamberLogo isAnimated />);
-  const first = tierOpacities().findIndex((opacity, index) => opacity !== ART.tierRest[index]);
-  expect(tierOpacities()).toEqual(litPattern(first));
+  const first = markOpacity();
+  expect([ART.tierRest[0], ART.tierLit[0]]).toContain(first);
 
-  for (let step = 1; step <= ART.tiers.length; step += 1) {
-    await advance(1000);
-    expect(tierOpacities()).toEqual(litPattern((first + step) % ART.tiers.length));
-  }
-});
+  await advance(1000);
+  const second = markOpacity();
+  expect(second).not.toBe(first);
+  expect([ART.tierRest[0], ART.tierLit[0]]).toContain(second);
 
-test('two logos on one page keep their own wall gradients', async () => {
-  await render(<><OpenChamberLogo /><OpenChamberLogo /></>);
-  const gradientIds = [...host.querySelectorAll('linearGradient')].map((gradient) => gradient.getAttribute('id'));
-  expect(new Set(gradientIds).size).toBe(gradientIds.length);
-  for (const svg of host.querySelectorAll('svg')) {
-    for (const path of svg.querySelectorAll('path[fill^="url(#"]')) {
-      const id = path.getAttribute('fill')?.slice(5, -1) ?? '';
-      expect(svg.querySelector(`linearGradient[id="${id}"]`)).not.toBeNull();
-    }
-  }
+  await advance(1000);
+  expect(markOpacity()).toBe(first);
 });

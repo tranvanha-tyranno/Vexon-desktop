@@ -9,13 +9,14 @@ on:
       arch:
         description: Architecture to build
         required: false
-        default: arm64
+        default: both
         type: choice
         options:
+          - both
           - arm64
           - x64
       release_tag:
-        description: Optional existing release tag to attach macOS assets to (e.g. v1.2.0)
+        description: Optional existing release tag to attach macOS assets to (e.g. v1.2.1)
         required: false
         default: ''
         type: string
@@ -24,11 +25,15 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Publish Vexon macOS (${{ inputs.arch || 'arm64' }})
-    runs-on: ${{ (inputs.arch || 'arm64') == 'x64' && 'macos-15-intel' || 'macos-15' }}
+  build:
+    name: Build Vexon macOS (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ (github.event_name == 'workflow_dispatch' && inputs.arch == 'arm64') && fromJson('["arm64"]') || (github.event_name == 'workflow_dispatch' && inputs.arch == 'x64') && fromJson('["x64"]') || fromJson('["arm64", "x64"]') }}
+    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
     env:
-      OPENCHAMBER_TARGET_ARCH: ${{ inputs.arch || 'arm64' }}
+      OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
@@ -58,9 +63,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/electron/.cache/opencode-server
-          key: opencode-server-${{ runner.os }}-${{ inputs.arch || 'arm64' }}-${{ steps.version.outputs.value }}
+          key: opencode-server-${{ runner.os }}-${{ matrix.arch }}-${{ steps.version.outputs.value }}
           restore-keys: |
-            opencode-server-${{ runner.os }}-${{ inputs.arch || 'arm64' }}-
+            opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Build web assets
         working-directory: packages/electron
@@ -82,19 +87,20 @@ jobs:
         working-directory: packages/electron
         shell: bash
         env:
-          ELECTRON_BUILDER_ARCH: ${{ inputs.arch || 'arm64' }}
+          ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
         run: node ./scripts/rebuild-native.mjs
 
       - name: Package macOS app
         working-directory: packages/electron
         shell: bash
         run: |
-          ARGS=(--mac --${{ inputs.arch || 'arm64' }} --publish=never)
+          ARGS=(--mac --${{ matrix.arch }} --publish=never)
           if [[ -z "${CSC_LINK:-}" ]]; then
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             export CSC_IDENTITY_AUTO_DISCOVERY=false
+            export VEXON_ADHOC_SIGN=1
             ARGS+=(-c.mac.identity=null -c.mac.notarize=false -c.dmg.sign=false)
-            echo "[electron] macOS code signing secrets not configured; building unsigned DMG/ZIP."
+            echo "[electron] macOS code signing secrets not configured; building ad-hoc signed DMG/ZIP."
           elif [[ -z "${APPLE_ID:-}" || -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" || -z "${APPLE_TEAM_ID:-}" ]]; then
             unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             ARGS+=(-c.mac.notarize=false)
@@ -105,7 +111,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Vexon-${{ steps.version.outputs.value }}-mac-${{ inputs.arch || 'arm64' }}
+          name: vexon-mac-${{ matrix.arch }}
           path: |
             packages/electron/dist/*.dmg
             packages/electron/dist/*.zip
@@ -114,8 +120,100 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  publish:
+    name: Publish Vexon macOS Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: vexon-mac-*
+          path: release-assets
+
+      - name: Merge latest-mac.yml manifests
+        shell: bash
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const root = path.resolve('release-assets');
+          const manifests = [];
+          for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const ymlPath = path.join(root, entry.name, 'latest-mac.yml');
+            if (fs.existsSync(ymlPath)) {
+              manifests.push({ dir: entry.name, content: fs.readFileSync(ymlPath, 'utf8') });
+            }
+          }
+          if (manifests.length === 0) {
+            throw new Error('No latest-mac.yml manifests found in artifacts');
+          }
+
+          const parse = (content) => {
+            const lines = content.split(/\r?\n/);
+            let version = '';
+            let releaseDate = '';
+            const files = [];
+            let current = null;
+            const flush = () => {
+              if (current?.url && current?.sha512 && current?.size) files.push(current);
+              current = null;
+            };
+            for (const line of lines) {
+              const trimmed = line.trim();
+              const indented = line.startsWith('    ') || line.startsWith('  -');
+              if (line.startsWith('version:')) version = line.slice('version:'.length).trim();
+              else if (line.startsWith('releaseDate:')) releaseDate = line.slice('releaseDate:'.length).trim().replace(/^'|'$/g, '');
+              else if (trimmed.startsWith('- url:')) {
+                flush();
+                current = { url: trimmed.slice('- url:'.length).trim() };
+              } else if (indented && current && trimmed.startsWith('sha512:')) {
+                current.sha512 = trimmed.slice('sha512:'.length).trim();
+              } else if (indented && current && trimmed.startsWith('size:')) {
+                current.size = Number(trimmed.slice('size:'.length).trim());
+              } else if (indented && current && trimmed.startsWith('blockMapSize:')) {
+                current.blockMapSize = Number(trimmed.slice('blockMapSize:'.length).trim());
+              } else if (!indented && current) {
+                flush();
+              }
+            }
+            flush();
+            return { version, releaseDate, files };
+          };
+
+          const parsed = manifests.map((m) => parse(m.content));
+          const mergedFiles = [];
+          const seen = new Set();
+          for (const item of parsed) {
+            for (const file of item.files) {
+              if (!seen.has(file.url)) {
+                seen.add(file.url);
+                mergedFiles.push(file);
+              }
+            }
+          }
+
+          const lines = [
+            `version: ${parsed[0].version}`,
+            'minimumSystemVersion: 22.0.0',
+            'files:',
+          ];
+          for (const file of mergedFiles) {
+            lines.push(`  - url: ${file.url}`);
+            lines.push(`    sha512: ${file.sha512}`);
+            lines.push(`    size: ${file.size}`);
+            if (file.blockMapSize) lines.push(`    blockMapSize: ${file.blockMapSize}`);
+          }
+          lines.push(`releaseDate: '${parsed[0].releaseDate}'`);
+          fs.writeFileSync(path.join(root, 'latest-mac.yml'), `${lines.join('\n')}\n`);
+          console.log('Merged latest-mac.yml with files:', mergedFiles.map((f) => f.url).join(', '));
+          EOF
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         shell: bash
         run: |
           TAG="${{ inputs.release_tag }}"
@@ -124,10 +222,10 @@ jobs:
           fi
           shopt -s nullglob
           ASSETS=(
-            packages/electron/dist/*.dmg
-            packages/electron/dist/*.zip
-            packages/electron/dist/latest-mac.yml
-            packages/electron/dist/*.blockmap
+            release-assets/*/*.dmg
+            release-assets/*/*.zip
+            release-assets/*/*.blockmap
+            release-assets/latest-mac.yml
           )
           if [[ ${#ASSETS[@]} -eq 0 ]]; then
             echo "No macOS release assets found to publish." >&2

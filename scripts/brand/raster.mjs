@@ -249,3 +249,34 @@ export const encodeIco = (entries) => {
   });
   return Buffer.concat([header, directory, ...entries.map(({ png }) => png)]);
 };
+
+// ---------------------------------------------------------------------------
+// .icns with PNG-compressed entries (macOS 10.7+ reads PNG chunks directly).
+
+const ICNS_TYPES = {
+  16: ['icp4'],
+  32: ['icp5', 'ic11'],
+  64: ['icp6', 'ic12'],
+  128: ['ic07'],
+  256: ['ic08', 'ic13'],
+  512: ['ic09', 'ic14'],
+  1024: ['ic10'],
+};
+
+export const encodeIcns = (entries) => {
+  const chunks = entries.flatMap(({ size, png, type }) => {
+    const types = type ? [type] : ICNS_TYPES[size];
+    if (!types?.length) throw new Error(`Unsupported .icns PNG size: ${size}`);
+    return types.map((chunkType) => {
+      const header = Buffer.alloc(8);
+      header.write(chunkType, 0, 4, 'ascii');
+      header.writeUInt32BE(8 + png.length, 4);
+      return Buffer.concat([header, png]);
+    });
+  });
+  const totalLength = 8 + chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const fileHeader = Buffer.alloc(8);
+  fileHeader.write('icns', 0, 4, 'ascii');
+  fileHeader.writeUInt32BE(totalLength, 4);
+  return Buffer.concat([fileHeader, ...chunks]);
+};
