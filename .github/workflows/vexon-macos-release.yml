@@ -231,10 +231,11 @@ jobs:
             echo "No macOS release assets found to publish." >&2
             exit 1
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" -R "${{ github.repository }}" --clobber
           else
             gh release create "$TAG" "${ASSETS[@]}" \
+              -R "${{ github.repository }}" \
               --title "Vexon $TAG" \
               --generate-notes
           fi
