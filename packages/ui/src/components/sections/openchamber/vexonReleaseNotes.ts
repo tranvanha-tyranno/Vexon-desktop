@@ -1,0 +1,110 @@
+import type { ReleaseNotesRelease } from '@/components/update/releaseNotes';
+
+export const VEXON_RELEASE_NOTES: ReleaseNotesRelease[] = [
+  {
+    version: '1.2.3',
+    date: '2026-12-03',
+    title: 'Header Vexon Shortcut & In-App Release Notes',
+    intro: null,
+    groups: [
+      {
+        key: 'new',
+        bullets: [
+          'Added the Vexon brand logo button next to the balance coin in the header — click to open vexonshop.shop directly',
+          'Added detailed per-version Vexon release history directly inside Settings → About and the About dialog',
+        ],
+      },
+      {
+        key: 'improvements',
+        bullets: [
+          'Bundled recent Vexon release notes locally as a fallback so update details load immediately even offline',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.2.2',
+    date: '2026-12-03',
+    title: 'New Vexon Brand Logo & Cross-Platform App Icons',
+    intro: null,
+    groups: [
+      {
+        key: 'new',
+        bullets: [
+          'Updated the Vexon app icon to the new rounded-hexagon V mark on an ice-blue tile across Windows, macOS, Linux, Android, iOS, VS Code, and web favicons',
+        ],
+      },
+      {
+        key: 'improvements',
+        bullets: [
+          'Added a high-contrast rounded-square tile for Windows taskbar, installer, and browser tabs on both light and dark themes',
+          'Added custom macOS DMG installer styling, ad-hoc arm64/x64 signing, and a one-line macOS install script',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.2.1',
+    date: '2026-12-01',
+    title: 'Instant Balance Load & Animated Credit Effects',
+    intro: null,
+    groups: [
+      {
+        key: 'new',
+        bullets: [
+          'Load Vexon balance immediately on app startup once OpenCode connects, with automatic retry and credential-change sync',
+          'Upgraded credit and debit animations with a smooth rolling balance counter, pill glow/sheen, and floating delta badges',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.2.0',
+    date: '2026-12-01',
+    title: 'Upstream OpenChamber Sync, OpenCode 2.4.3 & OAuth Focus Fix',
+    intro: null,
+    groups: [
+      {
+        key: 'new',
+        bullets: [
+          'Synced 87 upstream OpenChamber commits (post-v2.8.1) and upgraded bundled OpenCode to 2.4.3',
+          'Show the last session immediately on startup from local cache before the server responds',
+          'Group running dev servers by project and worktree in the Browser panel with authentication prompts',
+        ],
+      },
+      {
+        key: 'improvements',
+        bullets: [
+          'Smooth 180ms sidebar, header, and context panel transitions; reduced desktop RAM and heap growth',
+        ],
+      },
+      {
+        key: 'fixes',
+        bullets: [
+          'Bring Vexon Desktop back to the foreground on Windows after completing OAuth flows via vexon:// focus deep-links',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.1.11',
+    date: '2026-12-01',
+    title: 'Vexon Live Model Pricing & Realtime Balance',
+    intro: null,
+    groups: [
+      {
+        key: 'new',
+        bullets: [
+          'Fetch live per-million-token model pricing from Vexon API and show input/output/cache pricing on hover in the model picker',
+          'Display live Vexon balance in the header and Vexon Account settings with realtime SSE sync and credit deduction animations',
+        ],
+      },
+    ],
+  },
+];
+
+export function findBundledReleaseNote(version: string | null | undefined): ReleaseNotesRelease | null {
+  if (!version) return VEXON_RELEASE_NOTES[0] ?? null;
+  const normalized = version.trim().replace(/^v/i, '');
+  return VEXON_RELEASE_NOTES.find((item) => item.version === normalized) ?? VEXON_RELEASE_NOTES[0] ?? null;
+}

@@ -1,7 +1,9 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { OPEN_CHAMBER_LOGO_ART } from '@/components/ui/openChamberLogoArt';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { subscribeCredentialChanges } from '@/lib/opencode/integration-catalog';
+import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 import {
@@ -12,6 +14,57 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 
 const BALANCE_TWEEN_MS = 520;
+const VEXON_SHOP_URL = 'https://vexonshop.shop';
+
+const HeaderVexonShopButtonComponent: React.FC<{ buttonClassName: string }> = ({ buttonClassName }) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <button
+        type="button"
+        onClick={() => void openExternalUrl(VEXON_SHOP_URL)}
+        aria-label="Open vexonshop.shop"
+        data-vexon-shop-link="true"
+        className={cn(
+          buttonClassName,
+          'p-0.5 hover:opacity-90 active:scale-95 transition-transform',
+        )}
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="-68 -68 136 136"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className="size-[18px] shrink-0"
+          aria-hidden="true"
+        >
+          <rect
+            x="-68"
+            y="-68"
+            width="136"
+            height="136"
+            rx="30"
+            fill={OPEN_CHAMBER_LOGO_ART.colors.tileBg}
+          />
+          <path d={OPEN_CHAMBER_LOGO_ART.hexPath} fill={OPEN_CHAMBER_LOGO_ART.colors.hex} />
+          <path
+            d={OPEN_CHAMBER_LOGO_ART.vPath}
+            fill="none"
+            stroke={OPEN_CHAMBER_LOGO_ART.colors.v}
+            strokeWidth={OPEN_CHAMBER_LOGO_ART.vStroke}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+    </TooltipTrigger>
+    <TooltipContent side="bottom">
+      <span>vexonshop.shop</span>
+    </TooltipContent>
+  </Tooltip>
+);
+
+export const HeaderVexonShopButton = React.memo(HeaderVexonShopButtonComponent);
 
 const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ buttonClassName }) => {
   const isConnected = useConfigStore((state) => state.isConnected);

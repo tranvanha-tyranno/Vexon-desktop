@@ -1,5 +1,57 @@
 [
   {
+    "version": "1.2.3",
+    "date": "2026-12-03",
+    "title": "Header Vexon Shortcut & In-App Release Notes",
+    "intro": null,
+    "app": {
+      "new": [
+        "Added the Vexon brand logo button next to the balance coin in the header — click to open vexonshop.shop directly",
+        "Added detailed per-version Vexon release history directly inside Settings → About and the About dialog"
+      ],
+      "improvements": [
+        "Bundled recent Vexon release notes locally as a fallback so update details load immediately even offline"
+      ],
+      "fixes": [],
+      "sdk": [],
+      "misc": []
+    }
+  },
+  {
+    "version": "1.2.2",
+    "date": "2026-12-03",
+    "title": "New Vexon Brand Logo & Cross-Platform App Icons",
+    "intro": null,
+    "app": {
+      "new": [
+        "Updated the Vexon app icon to the new rounded-hexagon V mark on an ice-blue tile across Windows, macOS, Linux, Android, iOS, VS Code, and web favicons"
+      ],
+      "improvements": [
+        "Added a high-contrast rounded-square tile for Windows taskbar, installer, and browser tabs on both light and dark themes",
+        "Added custom macOS DMG installer styling, ad-hoc arm64/x64 signing, and a one-line macOS install script"
+      ],
+      "fixes": [],
+      "sdk": [],
+      "misc": []
+    }
+  },
+  {
+    "version": "1.2.1",
+    "date": "2026-12-01",
+    "title": "Instant Balance Load & Animated Credit Effects",
+    "intro": null,
+    "app": {
+      "new": [
+        "Load Vexon balance immediately on app startup once OpenCode connects, with automatic retry and credential-change sync",
+        "Upgraded credit and debit animations with a smooth rolling balance counter, pill glow/sheen, and floating delta badges"
+      ],
+      "improvements": [],
+      "fixes": [],
+      "sdk": [],
+      "misc": []
+    }
+  },
+  {
     "version": "1.2.0",
     "date": "2026-12-01",
     "title": "Upstream OpenChamber Sync, OpenCode 2.4.3 & OAuth Focus Fix",

@@ -4,6 +4,9 @@ import {
   DialogContent,
 } from '@/components/ui/dialog';
 import { AboutLogo } from '@/components/ui/AboutLogo';
+import { ReleaseNotesBody } from '@/components/update/ReleaseNotesBody';
+import { formatReleaseDate } from '@/components/update/releaseNotes';
+import { findBundledReleaseNote } from '@/components/sections/openchamber/vexonReleaseNotes';
 import { debugUtils } from '@/lib/debug';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui';
@@ -160,9 +163,11 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
     );
   };
 
+  const latestReleaseNote = React.useMemo(() => findBundledReleaseNote(version), [version]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xs p-6">
+      <DialogContent className="max-w-md p-6">
         <div className="flex flex-col items-center text-center space-y-4">
           <AboutLogo />
 
@@ -173,6 +178,20 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
               {renderVersionRow('aboutDialog.openCodeVersionLabel', openCodeVersion)}
             </div>
           </div>
+
+          {latestReleaseNote && (
+            <div className="w-full max-h-56 overflow-y-auto rounded-lg oc-tile p-3.5 text-start">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="typography-ui-label rounded bg-[var(--primary-base)]/10 px-1.5 py-0.5 font-mono text-[var(--primary-base)]">
+                  v{latestReleaseNote.version}
+                </span>
+                <span className="typography-meta text-muted-foreground">
+                  {formatReleaseDate(latestReleaseNote.date)}
+                </span>
+              </div>
+              <ReleaseNotesBody notes={latestReleaseNote} folded={false} />
+            </div>
+          )}
 
           {showDiagnostics && (
             <div className="flex flex-col items-center gap-2 pt-2">
