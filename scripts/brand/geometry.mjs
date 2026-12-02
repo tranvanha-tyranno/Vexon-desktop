@@ -132,12 +132,14 @@ export const devTapeSvg = ({ size = 1024 } = {}) => (
 
 /**
  * `cubeShare` is the mark's height as a share of the square (1 = nearly touches
- * the edges). `background` fills the square; `tape` adds the dev-copy tape.
+ * the edges). `background` fills the square; `round` is the corner radius as a
+ * fraction of the view side (0 = square); `tape` adds the dev-copy tape.
  */
-export const noTileIconSvg = ({ size = 1024, background = null, cubeShare = 1, tape = false, colors = NO_TILE } = {}) => {
+export const noTileIconSvg = ({ size = 1024, background = null, round = 0, cubeShare = 1, tape = false, colors = NO_TILE } = {}) => {
   const view = 106 / cubeShare;
   const half = view / 2;
-  const back = background ? `<rect x="${fmt(-half)}" y="${fmt(-half)}" width="${fmt(view)}" height="${fmt(view)}" fill="${background}"/>` : '';
+  const rx = round ? ` rx="${fmt(view * round)}"` : '';
+  const back = background ? `<rect x="${fmt(-half)}" y="${fmt(-half)}" width="${fmt(view)}" height="${fmt(view)}"${rx} fill="${background}"/>` : '';
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${fmt(-half)} ${fmt(-half)} ${fmt(view)} ${fmt(view)}">`
     + back + noTileInner(colors) + (tape ? devTape(view) : '')

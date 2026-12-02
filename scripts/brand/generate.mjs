@@ -50,10 +50,12 @@ const CANARY_ICONS = at('packages/electron/resources/icons-canary');
 const WEB_PUBLIC = at('packages/web/public');
 const VSCODE_ASSETS = at('packages/vscode/assets');
 const ANDROID_RES = at('packages/mobile/android/app/src/main/res');
+const IOS_APP_ICON = at('packages/mobile/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png');
 const MOBILE_ASSETS = at('packages/mobile/assets');
 
 const TILE_BG = VEXON_COLORS.tileBg;
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 };
+const desktopTileSvg = ({ tape = false } = {}) => noTileIconSvg({ background: TILE_BG, round: 0.22, cubeShare: 0.78, tape });
 
 // ---------------------------------------------------------------------------
 // Text outputs: whole files, and marked regions inside hand-written files.
@@ -147,9 +149,9 @@ const androidBackgroundColor = () => `<?xml version="1.0" encoding="utf-8"?>
 const textOutputs = () => {
   const files = new Map([
     [join(ELECTRON_ICONS, 'AppIcon.icon/icon.json'), `${JSON.stringify(appIconDocument(), null, 2)}\n`],
-    [join(ELECTRON_ICONS, 'icon-win.svg'), noTileIconSvg()],
-    [join(ELECTRON_ICONS, 'app-icon.svg'), noTileIconSvg()],
-    [join(ELECTRON_ICONS, 'dev-icon-win.svg'), noTileIconSvg({ tape: true })],
+    [join(ELECTRON_ICONS, 'icon-win.svg'), desktopTileSvg()],
+    [join(ELECTRON_ICONS, 'app-icon.svg'), desktopTileSvg()],
+    [join(ELECTRON_ICONS, 'dev-icon-win.svg'), desktopTileSvg({ tape: true })],
     [join(ELECTRON_ICONS, 'tray/tray-glyph.svg'), glyphSvg({ color: '#000000', zoom: MENU_BAR_GLYPH_ZOOM })],
     [join(WEB_PUBLIC, 'favicon.svg'), glyphWithSchemeColors()],
     [join(WEB_PUBLIC, 'apple-touch-icon.svg'), noTileIconSvg({ size: 180, background: TILE_BG, cubeShare: 0.78 })],
@@ -186,20 +188,20 @@ const imageOutputs = async () => {
     put(join(ELECTRON_ICONS, 'AppIcon.icon/Assets', name), await svgToPng(svg, 1024));
   }
 
-  // Windows and Linux: the icon without a tile; .ico renders crisp vector at every size.
-  const noTile = noTileIconSvg();
+  // Windows and Linux: rounded ice-blue tile; .ico renders crisp vector at every size.
+  const desktopTile = desktopTileSvg();
   const icoEntries = async ({ tape }) => Promise.all([16, 20, 24, 32, 40, 48, 64, 128, 256].map(async (size) => ({
     size,
-    png: await svgToPng(noTileIconSvg({ tape }), size),
+    png: await svgToPng(desktopTileSvg({ tape }), size),
   })));
   const macTile = macTileIconSvg();
   const icnsEntries = await Promise.all([16, 32, 64, 128, 256, 512, 1024].map(async (size) => ({
     size,
     png: await svgToPng(macTile, size),
   })));
-  put(join(ELECTRON_ICONS, 'icon.png'), await svgToPng(noTile, 1024));
-  put(join(ELECTRON_ICONS, 'app-icon.png'), await svgToPng(noTile, 512));
-  put(join(ELECTRON_ICONS, 'dev-icon.png'), await svgToPng(noTileIconSvg({ tape: true }), 1024));
+  put(join(ELECTRON_ICONS, 'icon.png'), await svgToPng(desktopTile, 1024));
+  put(join(ELECTRON_ICONS, 'app-icon.png'), await svgToPng(desktopTile, 512));
+  put(join(ELECTRON_ICONS, 'dev-icon.png'), await svgToPng(desktopTileSvg({ tape: true }), 1024));
   put(join(ELECTRON_ICONS, 'icon.ico'), encodeIco(await icoEntries({ tape: false })));
   put(join(ELECTRON_ICONS, 'dev-icon.ico'), encodeIco(await icoEntries({ tape: true })));
   put(join(ELECTRON_ICONS, 'icon.icns'), encodeIcns(icnsEntries));
@@ -216,9 +218,9 @@ const imageOutputs = async () => {
   ]);
 
   // Web: favicons for browsers without SVG favicons, home screen and PWA icons.
-  put(join(WEB_PUBLIC, 'favicon-16.png'), await svgToPng(noTile, 16));
-  put(join(WEB_PUBLIC, 'favicon-32.png'), await svgToPng(noTile, 32));
-  put(join(WEB_PUBLIC, 'favicon.png'), await svgToPng(noTile, 64));
+  put(join(WEB_PUBLIC, 'favicon-16.png'), await svgToPng(desktopTile, 16));
+  put(join(WEB_PUBLIC, 'favicon-32.png'), await svgToPng(desktopTile, 32));
+  put(join(WEB_PUBLIC, 'favicon.png'), await svgToPng(desktopTile, 64));
   const onTile = (share) => noTileIconSvg({ background: TILE_BG, cubeShare: share });
   for (const size of [120, 152, 167, 180]) put(join(WEB_PUBLIC, `apple-touch-icon-${size}x${size}.png`), await svgToPng(onTile(0.78), size));
   put(join(WEB_PUBLIC, 'apple-touch-icon.png'), await svgToPng(onTile(0.78), 180));
@@ -232,7 +234,10 @@ const imageOutputs = async () => {
   put(at('docs/references/badges/openchamber-logo-dark.png'), await svgToPng(flatLogoSvg({ color: '#f5f5f7' }), 512));
 
   // VS Code Marketplace and chat avatar.
-  put(join(VSCODE_ASSETS, 'app-icon.png'), await svgToPng(noTile, 512));
+  put(join(VSCODE_ASSETS, 'app-icon.png'), await svgToPng(desktopTile, 512));
+
+  // iOS AppIcon asset catalog (opaque square).
+  put(IOS_APP_ICON, await svgToPng(onTile(0.78), 1024));
 
   // Android launcher: the Vexon mark on ice-blue. The adaptive foreground is inset by
   // the launcher XML; the legacy and round icons are complete pictures.
