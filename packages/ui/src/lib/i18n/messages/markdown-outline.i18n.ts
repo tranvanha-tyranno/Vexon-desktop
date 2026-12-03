@@ -90,4 +90,10 @@ export const markdownOutlineI18n = {
     'filesView.preview.outline.noHeadings': 'אין כותרות במסמך זה',
     'filesView.preview.outline.noMatches': 'אין כותרות תואמות',
   },
+  vi: {
+    "filesView.preview.outline.label": "Mục lục",
+    "filesView.preview.outline.placeholder": "Đi tới tiêu đề…",
+    "filesView.preview.outline.noHeadings": "Tài liệu này không có tiêu đề",
+    "filesView.preview.outline.noMatches": "Không có tiêu đề phù hợp",
+  },
 };

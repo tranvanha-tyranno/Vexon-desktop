@@ -75,4 +75,9 @@ export const updateCheckErrorsI18n = {
     'updateDialog.error.checkOffline': 'אין גישה ל-GitHub לבדיקת עדכונים. יש לבדוק את החיבור לאינטרנט ולנסות שוב.',
     'updateDialog.error.checkFailed': 'לא ניתן לבדוק עדכונים: {detail}',
   },
+  vi: {
+    "updateDialog.error.checkServerError": "GitHub không gửi tệp cập nhật (HTTP {status}). Đây là lỗi phía GitHub; hãy kiểm tra lại sau vài phút.",
+    "updateDialog.error.checkOffline": "Không kết nối được GitHub để kiểm tra cập nhật. Hãy kiểm tra kết nối mạng rồi thử lại.",
+    "updateDialog.error.checkFailed": "Không kiểm tra được cập nhật: {detail}",
+  },
 } as const;

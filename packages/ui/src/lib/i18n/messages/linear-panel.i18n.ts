@@ -90,4 +90,10 @@ export const linearPanelI18n = {
     'tracker.priority.medium': 'בינונית',
     'tracker.priority.low': 'נמוכה',
   },
+  vi: {
+    "tracker.priority.urgent": "Khẩn cấp",
+    "tracker.priority.high": "Cao",
+    "tracker.priority.medium": "Trung bình",
+    "tracker.priority.low": "Thấp",
+  },
 } as const;

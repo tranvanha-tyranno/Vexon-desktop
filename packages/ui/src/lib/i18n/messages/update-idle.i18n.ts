@@ -165,4 +165,15 @@ export const updateIdleI18n = {
     'settings.openchamber.about.field.autoUpdateDescription': 'הורדת עדכונים ברקע והתקנתם בעת יציאה מהאפליקציה.',
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'לא ניתן לשמור את הגדרת העדכונים האוטומטיים.',
   },
+  vi: {
+    "updateDialog.actions.installWhenIdle": "Cài đặt khi rảnh",
+    "updateDialog.actions.cancelIdleInstall": "Hủy",
+    "updateDialog.idle.waiting": "Đang chờ mọi tác vụ chạy xong",
+    "updateDialog.idle.countingOne": "Sẽ cài đặt sau {seconds} giây",
+    "updateDialog.idle.counting": "Sẽ cài đặt sau {seconds} giây",
+    "updateDialog.idle.reason.install-failed": "Cài đặt chưa hoàn tất. Bản tải xuống vẫn còn ở đây.",
+    "settings.openchamber.about.field.autoUpdate": "Tự động cập nhật",
+    "settings.openchamber.about.field.autoUpdateDescription": "Tải bản cập nhật ở nền và cài đặt khi bạn thoát ứng dụng.",
+    "settings.openchamber.about.toast.autoUpdateNotSaved": "Không lưu được cài đặt tự động cập nhật.",
+  },
 } as const;

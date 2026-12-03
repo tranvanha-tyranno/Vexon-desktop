@@ -195,4 +195,17 @@ export const mcpGridI18n = {
     'settings.mcp.grid.runtimeProvided': 'מסופק על ידי OpenCode',
     'settings.mcp.page.back': 'כל השרתים',
   },
+  vi: {
+    "settings.mcp.grid.actionsAria": "Thao tác cho {name}",
+    "settings.mcp.grid.searchPlaceholder": "Tìm máy chủ",
+    "settings.mcp.grid.addHint": "Lệnh cục bộ hoặc URL từ xa",
+    "settings.mcp.grid.noMatches": "Không có máy chủ nào khớp với \"{query}\".",
+    "settings.mcp.grid.empty": "Chưa có máy chủ MCP nào.",
+    "settings.mcp.grid.status.disabled": "Đã tắt",
+    "settings.mcp.grid.status.pending": "Đang kết nối",
+    "settings.mcp.grid.status.blockedByPolicy": "Bị chặn bởi chính sách",
+    "settings.mcp.grid.scope.project": "Dự án",
+    "settings.mcp.grid.runtimeProvided": "Do OpenCode cung cấp",
+    "settings.mcp.page.back": "Tất cả máy chủ",
+  },
 } as const;

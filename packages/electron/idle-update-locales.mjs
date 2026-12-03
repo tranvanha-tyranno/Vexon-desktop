@@ -16,7 +16,8 @@ const titles = {
   "zh-TW": "安裝更新",
   "tr": "Güncellemeyi kur",
   "ar": "تثبيت التحديث",
-  "he": "התקנת עדכון"
+  "he": "התקנת עדכון",
+  "vi": "Cài đặt bản cập nhật"
 };
 
 const messages = (locale) => Object.hasOwn(updateIdleI18n, locale) ? updateIdleI18n[locale] : updateIdleI18n.en;

@@ -105,4 +105,11 @@ export const questionsInChatI18n = {
     'settings.openchamber.visual.option.questionsPlacement.chat.label': 'في المحادثة',
     'chat.formDock.showInChatAria': 'عرض السؤال في المحادثة',
   },
+  vi: {
+    "settings.openchamber.visual.field.questionsPlacement": "Câu hỏi",
+    "settings.openchamber.visual.field.questionsPlacementInfo": "Vị trí hiển thị câu hỏi của agent: trong cửa sổ bật lên phía trên ô tin nhắn, hoặc dạng thẻ trong cuộc trò chuyện sau tin nhắn của agent. Áp dụng cho thiết bị này.",
+    "settings.openchamber.visual.option.questionsPlacement.popup.label": "Cửa sổ bật lên",
+    "settings.openchamber.visual.option.questionsPlacement.chat.label": "Trong cuộc trò chuyện",
+    "chat.formDock.showInChatAria": "Hiện câu hỏi trong cuộc trò chuyện",
+  },
 } as const;

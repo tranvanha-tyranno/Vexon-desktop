@@ -21,6 +21,7 @@ const titles: PullRequestNotificationTitles = {
   tr: { merged: 'Çekme isteği birleştirildi', closed: 'Çekme isteği kapatıldı', removed: 'Çekme isteği artık birleştirme beklemiyor', 'checks-failed': 'Çekme isteği denetimleri başarısız oldu' },
   ar: { merged: 'تم دمج طلب السحب', closed: 'تم إغلاق طلب السحب', removed: 'لم يعد طلب السحب ينتظر الدمج', 'checks-failed': 'فشلت فحوصات طلب السحب' },
   he: { merged: 'בקשת המשיכה מוזגה', closed: 'בקשת המשיכה נסגרה', removed: 'בקשת המשיכה כבר לא ממתינה למיזוג', 'checks-failed': 'בדיקות בקשת המשיכה נכשלו' },
+  vi: { merged: 'Pull request đã được merge', closed: 'Pull request đã đóng', removed: 'Pull request không còn chờ merge', 'checks-failed': 'Kiểm tra pull request thất bại' },
 };
 
 export const pullRequestNotificationTitle = (locale: string, event: PullRequestNotificationEvent) => (titles[locale] ?? titles.en)[event];

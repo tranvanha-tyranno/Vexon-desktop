@@ -75,4 +75,9 @@ export const usageToolI18n = {
     'settings.openchamber.tools.field.agentUsageToolSummary': 'סוכנים בודקים את המגבלות של הספקים שלך ומתי הן מתאפסות.',
     'settings.openchamber.tools.field.agentUsageToolAria': 'הפעלת כלי השימוש לסוכנים',
   },
+  vi: {
+    "settings.openchamber.tools.field.agentUsageTool": "Công cụ mức sử dụng cho agent",
+    "settings.openchamber.tools.field.agentUsageToolSummary": "Cho phép agent kiểm tra hạn mức nhà cung cấp và thời điểm đặt lại.",
+    "settings.openchamber.tools.field.agentUsageToolAria": "Bật công cụ mức sử dụng cho agent",
+  },
 } as const;

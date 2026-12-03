@@ -120,4 +120,12 @@ export const integrateConflictI18n = {
     'gitView.integrate.conflict.kept': 'Git לא הצליח להסיר את עותק העבודה הזמני. הוא מופיע עכשיו כ-worktree, ואפשר למחוק אותו שם.',
     'gitView.integrate.conflict.sessionsHeld': 'השילוב הסתיים, אבל שיחה בעותק הזמני עדיין לא נעצרה או הועברה לפרויקט. OpenChamber ממשיך לנסות; «המשך» מנסה שוב עכשיו.',
   },
+  vi: {
+    "gitView.integrate.conflict.changed": "Quá trình tích hợp này đã tiếp tục ở cửa sổ khác. Đây là trạng thái hiện tại.",
+    "gitView.integrate.conflict.alreadyOpen": "Một quá trình tích hợp giữa các nhánh này đang mở. Hãy tiếp tục hoặc hủy bỏ trước.",
+    "gitView.integrate.conflict.gone": "Quá trình tích hợp này đã hoàn tất hoặc bị hủy ở cửa sổ khác.",
+    "gitView.integrate.conflict.busy": "Một cửa sổ khác đang tích hợp commit trong kho mã này. Hãy thử lại khi hoàn tất.",
+    "gitView.integrate.conflict.kept": "Git không xóa được bản checkout tạm thời. Nó hiện được liệt kê như một worktree nên bạn có thể xóa tại đó.",
+    "gitView.integrate.conflict.sessionsHeld": "Quá trình tích hợp đã kết thúc, nhưng một phiên trong bản checkout tạm thời vẫn chưa dừng hoặc chưa chuyển sang dự án. OpenChamber vẫn đang tiếp tục thử; chọn Tiếp tục để thử lại ngay.",
+  },
 };

@@ -304,6 +304,25 @@ const HE_MESSAGES: BootstrapMessages = {
   loadingData: (providersText, agentsText) => `טוען נתונים (${providersText}, ${agentsText})…`,
 };
 
+const VI_MESSAGES: BootstrapMessages = {
+  startingApi: 'Đang khởi động OpenCode API…',
+  initializing: 'Đang khởi tạo…',
+  connecting: 'Đang kết nối…',
+  connected: 'Đã kết nối!',
+  connectionError: 'Lỗi kết nối',
+  disconnected: 'Đã ngắt kết nối',
+  reconnecting: 'Đang kết nối lại…',
+  initialDataLoadFailed: 'Đã kết nối OpenCode nhưng không tải được dữ liệu ban đầu.',
+  cliNotFound: 'Không tìm thấy OpenCode CLI. Hãy cài đặt trước.',
+  providersReady: '✓ Nhà cung cấp',
+  providersLoading: '… Nhà cung cấp',
+  agentsReady: '✓ Agent',
+  agentsLoading: '… Agent',
+  startingDevServer: (hostLabel) => `Đang khởi động máy chủ phát triển webview (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `Đang chờ máy chủ phát triển webview (${hostLabel})... lần thử ${attempt}`,
+  loadingData: (providersText, agentsText) => `Đang tải dữ liệu (${providersText}, ${agentsText})…`,
+};
+
 export const getBootstrapMessages = (locale: Locale): BootstrapMessages => {
   return BOOTSTRAP_MESSAGES[locale];
 };
@@ -324,6 +343,7 @@ const BOOTSTRAP_MESSAGES: Record<Locale, BootstrapMessages> = {
   tr: TR_MESSAGES,
   ar: AR_MESSAGES,
   he: HE_MESSAGES,
+  vi: VI_MESSAGES,
 };
 
 export const readStoredLocaleForBootstrap = (): Locale => {

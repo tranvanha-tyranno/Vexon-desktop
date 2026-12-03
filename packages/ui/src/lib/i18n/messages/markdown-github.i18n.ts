@@ -120,4 +120,12 @@ export const markdownGithubI18n = {
     'chat.markdown.alert.caution': 'זהירות',
     'chat.markdown.suggestion.title': 'שינוי מוצע',
   },
+  vi: {
+    "chat.markdown.alert.note": "Ghi chú",
+    "chat.markdown.alert.tip": "Mẹo",
+    "chat.markdown.alert.important": "Quan trọng",
+    "chat.markdown.alert.warning": "Cảnh báo",
+    "chat.markdown.alert.caution": "Thận trọng",
+    "chat.markdown.suggestion.title": "Thay đổi đề xuất",
+  },
 } as const;

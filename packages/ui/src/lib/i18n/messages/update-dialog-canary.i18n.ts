@@ -150,4 +150,14 @@ export const updateDialogCanaryI18n = {
     'updateDialog.changelog.showMore': 'הצגת {count} נוספים',
     'updateDialog.changelog.showLess': 'הצגת פחות',
   },
+  vi: {
+    "updateDialog.canary.version": "{version} Canary · {date}",
+    "updateDialog.canary.night": "Canary · {date}",
+    "updateDialog.canary.pair": "Canary:",
+    "updateDialog.canary.build": "{version} · {date}",
+    "updateDialog.changelog.changeCountSingle": "1 thay đổi",
+    "updateDialog.changelog.changeCountPlural": "{count} thay đổi",
+    "updateDialog.changelog.showMore": "Hiện thêm {count}",
+    "updateDialog.changelog.showLess": "Thu gọn",
+  },
 } as const;

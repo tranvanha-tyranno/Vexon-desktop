@@ -120,4 +120,12 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.working': 'בזמן עבודה',
     'settings.mobileApp.keepScreenAwake.option.always': 'תמיד',
   },
+  vi: {
+    "settings.layout.general.mobileApp.title": "Ứng dụng di động",
+    "settings.mobileApp.keepScreenAwake.label": "Giữ màn hình luôn sáng",
+    "settings.mobileApp.keepScreenAwake.info": "\"Khi đang chạy\" giữ màn hình sáng khi phiên đang mở hoặc một subagent của phiên đó đang chạy. Chỉ áp dụng trên thiết bị này.",
+    "settings.mobileApp.keepScreenAwake.option.off": "Tắt",
+    "settings.mobileApp.keepScreenAwake.option.working": "Khi đang chạy",
+    "settings.mobileApp.keepScreenAwake.option.always": "Luôn luôn",
+  },
 } as const;

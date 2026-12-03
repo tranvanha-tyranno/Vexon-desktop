@@ -135,4 +135,13 @@ export const tooltipsTerminalBrowserI18n = {
     'contextTooltips.terminalBrowser.device.schemeLight': '以淺色模式顯示頁面',
     'contextTooltips.terminalBrowser.device.schemeDark': '以深色模式顯示頁面',
   },
+  vi: {
+    "contextTooltips.terminalBrowser.terminal.newTab": "Tab terminal mới",
+    "contextTooltips.terminalBrowser.quickKeys.escape": "Gửi phím Escape",
+    "contextTooltips.terminalBrowser.quickKeys.holdModifier": "Giữ {key} cho phím tiếp theo",
+    "contextTooltips.terminalBrowser.quickKeys.releaseModifier": "Thả {key}",
+    "contextTooltips.terminalBrowser.device.schemeSystem": "Dùng giao diện hệ thống",
+    "contextTooltips.terminalBrowser.device.schemeLight": "Hiển thị trang ở chế độ sáng",
+    "contextTooltips.terminalBrowser.device.schemeDark": "Hiển thị trang ở chế độ tối",
+  },
 };

@@ -60,4 +60,8 @@ export const sessionReferencesI18n = {
     'chat.fileMentionAutocomplete.sessionArchived': "בארכיון",
     'chat.sessionReference.unavailable': "השיחה או ההודעה הזו אינה בשרת זה, או שלא ניתן היה לקרוא אותה. הקישור נשאר כטקסט.",
   },
+  vi: {
+    "chat.fileMentionAutocomplete.sessionArchived": "đã lưu trữ",
+    "chat.sessionReference.unavailable": "Phiên hoặc tin nhắn đó không có trên máy chủ này, hoặc không đọc được. Liên kết sẽ giữ nguyên dạng văn bản.",
+  },
 } as const;

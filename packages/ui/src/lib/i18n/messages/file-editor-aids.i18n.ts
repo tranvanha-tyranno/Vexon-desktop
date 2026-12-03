@@ -105,4 +105,11 @@ export const fileEditorAidsI18n = {
     'filesView.editor.importNotFound': 'לא נמצא קובץ עבור {path}',
     'filesView.editor.importLookupFailed': 'לא ניתן לחפש את {path}',
   },
+  vi: {
+    "filesView.editor.gitHunk.revert": "Hoàn tác",
+    "filesView.editor.gitHunk.close": "Đóng",
+    "filesView.editor.jsonSyntaxError": "JSON ngừng phân tích cú pháp tại đây",
+    "filesView.editor.importNotFound": "Không tìm thấy tệp cho {path}",
+    "filesView.editor.importLookupFailed": "Không tra cứu được {path}",
+  },
 } as const;

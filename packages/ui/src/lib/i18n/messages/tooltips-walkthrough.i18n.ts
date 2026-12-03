@@ -135,4 +135,13 @@ export const tooltipsWalkthroughI18n = {
     'contextTooltips.walkthrough.openChanges': '開啟所有變更',
     'contextTooltips.walkthrough.checkAgain': '重新檢查',
   },
+  vi: {
+    "contextTooltips.walkthrough.generate": "Giải thích từng bước các thay đổi này",
+    "contextTooltips.walkthrough.regenerate": "Tạo lại hướng dẫn xem mã mới",
+    "contextTooltips.walkthrough.stop": "Dừng tạo hướng dẫn xem mã",
+    "contextTooltips.walkthrough.generateRequested": "Tạo cho ngôn ngữ và model này",
+    "contextTooltips.walkthrough.regenerateStale": "Tạo lại cho mã nguồn hiện tại",
+    "contextTooltips.walkthrough.openChanges": "Mở tất cả thay đổi",
+    "contextTooltips.walkthrough.checkAgain": "Kiểm tra lại",
+  },
 };

@@ -75,4 +75,9 @@ export const connectionHeartbeatI18n = {
     'mobile.instances.heartbeat.latencyAria': 'זמן תגובה {ms} אלפיות שנייה',
     'mobile.instances.heartbeat.noAnswer': 'אין תשובה',
   },
+  vi: {
+    "mobile.instances.heartbeat.latency": "{ms} ms",
+    "mobile.instances.heartbeat.latencyAria": "Thời gian phản hồi {ms} ms",
+    "mobile.instances.heartbeat.noAnswer": "Không phản hồi",
+  },
 } as const;

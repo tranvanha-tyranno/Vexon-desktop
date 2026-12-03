@@ -210,4 +210,18 @@ export const thirdPartyIntegrationI18n = {
     'settings.integrations.thirdParty.toast.removed': '{name} הוסר',
     'settings.integrations.thirdParty.toast.actionFailed': 'לא ניתן היה לעדכן את השילוב',
   },
+  vi: {
+    "settings.integrations.thirdParty.actions.install": "Cài đặt",
+    "settings.integrations.thirdParty.actions.update": "Cập nhật",
+    "settings.integrations.thirdParty.actions.remove": "Gỡ bỏ",
+    "settings.integrations.thirdParty.actions.docs": "Tài liệu",
+    "settings.integrations.thirdParty.status.notInstalled": "Chưa cài đặt",
+    "settings.integrations.thirdParty.status.installed": "Đã cài đặt",
+    "settings.integrations.thirdParty.status.installedVersion": "Đã cài đặt {version}",
+    "settings.integrations.thirdParty.status.updateAvailable": "Có bản cập nhật: {version}",
+    "settings.integrations.thirdParty.toast.installed": "Đã cài đặt {name}",
+    "settings.integrations.thirdParty.toast.updated": "Đã cập nhật {name}",
+    "settings.integrations.thirdParty.toast.removed": "Đã gỡ bỏ {name}",
+    "settings.integrations.thirdParty.toast.actionFailed": "Không cập nhật được tích hợp",
+  },
 } as const;

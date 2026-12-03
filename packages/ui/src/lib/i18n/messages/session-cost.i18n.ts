@@ -180,4 +180,16 @@ export const sessionCostI18n = {
     'chat.toast.sessionCost.title': 'עלות ההפעלה עברה את {threshold}',
     'chat.toast.sessionCost.openSession': 'פתיחת ההפעלה',
   },
+  vi: {
+    "settings.openchamber.sessionCost.title": "Chi phí phiên",
+    "settings.openchamber.sessionCost.field.enabled": "Cảnh báo khi chi phí phiên tăng cao",
+    "settings.openchamber.sessionCost.field.enabledInfo": "Chi phí trong Trạng thái công việc sẽ chuyển sang màu vàng rồi đỏ khi một phiên và các subagent của nó vượt qua các mức này. Khi phiên đang chạy, thông báo sẽ hiện ngay lúc vượt mức. Các mức này dựa trên báo cáo của OpenCode và gói đăng ký của bạn có thể không tính phí thực tế.",
+    "settings.openchamber.sessionCost.field.warnAt": "Chuyển vàng ở mức",
+    "settings.openchamber.sessionCost.field.warnAtAria": "Mức chi phí phiên chuyển sang màu vàng, tính bằng đô la Mỹ",
+    "settings.openchamber.sessionCost.field.criticalAt": "Chuyển đỏ ở mức",
+    "settings.openchamber.sessionCost.field.criticalAtAria": "Mức chi phí phiên chuyển sang màu đỏ, tính bằng đô la Mỹ",
+    "settings.openchamber.sessionCost.field.orderError": "Mức vàng phải thấp hơn mức đỏ. Các mức hợp lệ gần nhất sẽ được giữ nguyên cho đến khi sửa lại.",
+    "chat.toast.sessionCost.title": "Chi phí phiên đã vượt {threshold}",
+    "chat.toast.sessionCost.openSession": "Mở phiên",
+  },
 };

@@ -2,6 +2,27 @@ import type { ReleaseNotesRelease } from '@/components/update/releaseNotes';
 
 export const VEXON_RELEASE_NOTES: ReleaseNotesRelease[] = [
   {
+    version: '1.2.4',
+    date: '2026-12-03',
+    title: 'Vietnamese Language Support',
+    intro: null,
+    groups: [
+      {
+        key: 'new',
+        bullets: [
+          'Added full Vietnamese (Tiếng Việt) localization across the UI, settings, Electron menus/tray, server notifications, and shared pages',
+          'Added Vietnamese developer-humor easter eggs for draft titles, clean Git status, late-night/Friday pushes, thinking states, and deletion commits',
+        ],
+      },
+      {
+        key: 'fixes',
+        bullets: [
+          'Fixed Windows path separator handling in share-document message generation',
+        ],
+      },
+    ],
+  },
+  {
     version: '1.2.3',
     date: '2026-12-03',
     title: 'Header Vexon Shortcut & In-App Release Notes',

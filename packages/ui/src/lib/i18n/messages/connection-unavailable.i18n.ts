@@ -195,4 +195,17 @@ export const connectionUnavailableI18n = {
     'connection.unavailable.logsCopied': 'היומנים הועתקו',
     'connection.unavailable.logsCopyFailed': 'לא ניתן להעתיק את היומנים',
   },
+  vi: {
+    "connection.unavailable.server.title": "OpenChamber không phản hồi",
+    "connection.unavailable.server.localDescription": "Máy chủ OpenChamber trên máy tính này đã ngừng phản hồi. Khởi động lại OpenChamber để chạy lại.",
+    "connection.unavailable.server.remoteDescription": "Máy chủ OpenChamber mà cửa sổ này kết nối tới không phản hồi. Hãy kiểm tra xem máy chủ đang chạy và có thể truy cập từ đây không.",
+    "connection.unavailable.opencode.title": "OpenCode không phản hồi",
+    "connection.unavailable.opencode.description": "OpenChamber đang chạy, nhưng OpenCode đã ngừng phản hồi. Khởi động lại OpenCode thường sẽ khắc phục được.",
+    "connection.unavailable.restartApp": "Khởi động lại OpenChamber",
+    "connection.unavailable.restartOpenCode": "Khởi động lại OpenCode",
+    "connection.unavailable.checkAgain": "Kiểm tra lại",
+    "connection.unavailable.copyLogs": "Sao chép nhật ký",
+    "connection.unavailable.logsCopied": "Đã sao chép nhật ký",
+    "connection.unavailable.logsCopyFailed": "Không sao chép được nhật ký",
+  },
 } as const;

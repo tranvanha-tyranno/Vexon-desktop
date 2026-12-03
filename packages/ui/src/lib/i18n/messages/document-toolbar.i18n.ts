@@ -120,4 +120,12 @@ export const documentToolbarI18n = {
     'documentToolbar.wrapLines': '自動換行',
     'documentToolbar.autoSave': '自動儲存',
   },
+  vi: {
+    "documentToolbar.moreActions": "Thêm thao tác",
+    "documentToolbar.preview": "Xem trước",
+    "documentToolbar.tableView": "Dạng bảng",
+    "documentToolbar.treeView": "Dạng cây",
+    "documentToolbar.wrapLines": "Ngắt dòng",
+    "documentToolbar.autoSave": "Tự động lưu",
+  },
 } as const;

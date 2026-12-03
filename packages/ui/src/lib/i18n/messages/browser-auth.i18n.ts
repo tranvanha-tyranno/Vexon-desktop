@@ -105,4 +105,11 @@ export const browserAuthI18n = {
     'contextPanel.browser.auth.signIn': 'התחברות',
     'contextPanel.browser.auth.retry': 'שם משתמש או סיסמה שגויים',
   },
+  vi: {
+    "contextPanel.browser.auth.title": "Đăng nhập vào {site}",
+    "contextPanel.browser.auth.username": "Tên đăng nhập",
+    "contextPanel.browser.auth.password": "Mật khẩu",
+    "contextPanel.browser.auth.signIn": "Đăng nhập",
+    "contextPanel.browser.auth.retry": "Sai tên đăng nhập hoặc mật khẩu",
+  },
 } as const;

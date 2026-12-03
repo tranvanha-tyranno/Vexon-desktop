@@ -180,4 +180,16 @@ export const diffReviewedI18n = {
     'walkthrough.action.collapseAllSteps': 'כווץ את כל השלבים',
     'walkthrough.action.expandAllSteps': 'הרחב את כל השלבים',
   },
+  vi: {
+    "diffView.reviewed.unreviewedOnly": "Chỉ tệp chưa xem xét",
+    "diffView.reviewed.allReviewed": "Đã xem xét tất cả tệp",
+    "diffView.actions.markReviewed": "Đánh dấu đã xem xét",
+    "diffView.actions.unmarkReviewed": "Bỏ đánh dấu đã xem xét",
+    "diffView.reviewed.label": "Đã xem xét",
+    "diffView.reviewed.progress": "Đã xem xét {reviewed}/{total}",
+    "walkthrough.stop.collapseAria": "Thu gọn bước: {title}",
+    "walkthrough.stop.expandAria": "Mở rộng bước: {title}",
+    "walkthrough.action.collapseAllSteps": "Thu gọn tất cả bước",
+    "walkthrough.action.expandAllSteps": "Mở rộng tất cả bước",
+  },
 } as const;

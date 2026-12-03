@@ -135,4 +135,13 @@ export const guestStatusViewI18n = {
     'chat.workStatus.guestView.pointNow': '{value} · עכשיו',
     'chat.workStatus.guestView.pointAgo': '{value} · לפני {seconds} שנ׳',
   },
+  vi: {
+    "chat.workStatus.guestView.reading": "Đang đọc",
+    "chat.workStatus.guestView.empty": "Chưa có gì để hiển thị",
+    "chat.workStatus.guestView.unreachable": "Dịch vụ của tiện ích mở rộng không phản hồi.",
+    "chat.workStatus.guestView.invalid": "Dịch vụ của tiện ích mở rộng đã gửi dữ liệu ứng dụng không hiển thị được.",
+    "chat.workStatus.guestView.actionFailed": "Tiện ích mở rộng không thực hiện được thao tác đó.",
+    "chat.workStatus.guestView.pointNow": "{value} · vừa xong",
+    "chat.workStatus.guestView.pointAgo": "{value} · {seconds} giây trước",
+  },
 } as const;

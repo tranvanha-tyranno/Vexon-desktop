@@ -210,4 +210,18 @@ export const chatExchangeI18n = {
     'chat.activityGroup.step': 'צעד {count}',
     'chat.activityGroup.steps': '{count} צעדים',
   },
+  vi: {
+    "chat.exchange.earlier": "{count} phản hồi trước đó",
+    "chat.exchange.noAnswer": "Không có phản hồi",
+    "chat.exchange.unread": "chưa đọc",
+    "chat.exchange.wake": "Sự kiện nền",
+    "chat.exchange.subagentFinished": "Subagent đã xong: {title}",
+    "chat.exchange.subagentFailed": "Subagent thất bại: {title}",
+    "chat.exchange.subagentStopped": "Subagent đã dừng: {title}",
+    "chat.exchange.commandFinished": "Lệnh nền đã xong",
+    "chat.exchange.commandFailed": "Lệnh nền thất bại",
+    "chat.exchange.commandStopped": "Lệnh nền đã dừng",
+    "chat.activityGroup.step": "{count} bước",
+    "chat.activityGroup.steps": "{count} bước",
+  },
 };

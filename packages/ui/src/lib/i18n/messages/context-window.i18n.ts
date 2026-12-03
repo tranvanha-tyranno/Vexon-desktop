@@ -180,4 +180,16 @@ export const contextWindowI18n = {
     'contextPanel.window.blocked': '瀏覽器封鎖了新視窗。請允許此網站的彈出式視窗後再試一次。',
     'contextPanel.window.failed': '無法開啟面板視窗。',
   },
+  vi: {
+    "contextPanel.zone.dropCenter": "Giữa",
+    "contextPanel.zone.moveCenter": "Chuyển bảng ra giữa",
+    "contextPanel.window.open": "Mở bảng trong cửa sổ riêng",
+    "contextPanel.window.return": "Đưa bảng về cửa sổ trò chuyện",
+    "contextPanel.window.show": "Hiện cửa sổ bảng",
+    "contextPanel.window.returnHere": "Đưa bảng về cửa sổ này",
+    "contextPanel.window.title": "Bảng",
+    "contextPanel.window.empty": "Mở một mục từ thanh bên, hoặc kéo tab vào đây",
+    "contextPanel.window.blocked": "Trình duyệt đã chặn cửa sổ mới. Hãy cho phép cửa sổ bật lên cho trang này rồi thử lại.",
+    "contextPanel.window.failed": "Không mở được cửa sổ bảng.",
+  },
 };

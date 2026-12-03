@@ -150,4 +150,14 @@ export const tooltipsPanelI18n = {
     'contextTooltips.panel.chooseWalkthroughModel': '選擇此導讀使用的模型',
     'contextTooltips.panel.chooseEffort': '選擇思考強度',
   },
+  vi: {
+    "contextTooltips.panel.showFileTree": "Hiện cây thư mục",
+    "contextTooltips.panel.hideFileTree": "Ẩn cây thư mục",
+    "contextTooltips.panel.showFileEditor": "Hiện trình sửa tệp",
+    "contextTooltips.panel.hideFileEditor": "Ẩn trình sửa tệp",
+    "contextTooltips.panel.releaseSurface": "Ngừng điều khiển khung hiển thị",
+    "contextTooltips.panel.reconnectSurface": "Kết nối lại khung hiển thị",
+    "contextTooltips.panel.chooseWalkthroughModel": "Chọn model cho phần hướng dẫn này",
+    "contextTooltips.panel.chooseEffort": "Chọn mức độ suy nghĩ",
+  },
 };

@@ -180,4 +180,16 @@ export const heapSnapshotI18n = {
     'openCodeStatusDialog.heapSnapshot.pathCopied': 'הנתיב הועתק',
     'openCodeStatusDialog.heapSnapshot.copyFailed': 'לא ניתן להעתיק את הנתיב',
   },
+  vi: {
+    "openCodeStatusDialog.heapSnapshot.action": "Lưu ảnh chụp bộ nhớ OpenCode",
+    "openCodeStatusDialog.heapSnapshot.hint": "Dùng cho báo cáo bộ nhớ. Tệp có thể chứa khóa API, prompt và nội dung tệp, hãy chia sẻ riêng tư.",
+    "openCodeStatusDialog.heapSnapshot.writing": "Đang ghi ảnh chụp. OpenCode sẽ tạm dừng cho đến khi xong.",
+    "openCodeStatusDialog.heapSnapshot.written": "Đã lưu vào {path}",
+    "openCodeStatusDialog.heapSnapshot.failed": "OpenCode không ghi được ảnh chụp.",
+    "openCodeStatusDialog.heapSnapshot.reveal": "Hiển thị trong thư mục",
+    "openCodeStatusDialog.heapSnapshot.revealFailed": "Không mở được thư mục",
+    "openCodeStatusDialog.heapSnapshot.copyPath": "Sao chép đường dẫn",
+    "openCodeStatusDialog.heapSnapshot.pathCopied": "Đã sao chép đường dẫn",
+    "openCodeStatusDialog.heapSnapshot.copyFailed": "Không sao chép được đường dẫn",
+  },
 } as const;

@@ -23,7 +23,7 @@ const resolveSource = (specifier: string, importer: string): string | null => {
   const candidates = /\.tsx?$/.test(base) ? [base] : EXTENSIONS.map((extension) => base + extension);
   const found = candidates.find((candidate) => existsSync(candidate));
   if (!found) return null;
-  const shim = SHIMS.get(path.relative(SOURCE_ROOT, found).replace(/\.tsx?$/, ''));
+  const shim = SHIMS.get(path.relative(SOURCE_ROOT, found).replace(/\\/g, '/').replace(/\.tsx?$/, ''));
   return shim ? path.join(SOURCE_ROOT, shim) : found;
 };
 
@@ -52,7 +52,7 @@ export async function collectShareDocumentMessages(): Promise<[Locale, Dictionar
   const english = dictionaries.find(([locale]) => locale === 'en')?.[1] ?? {};
   const keys = new Set<string>();
   const drawn = bundledSourceFiles().filter((file) => (
-    file !== SHARE_DOCUMENT_MESSAGES_PATH && /^(components|share-document)\//.test(path.relative(SOURCE_ROOT, file))
+    file !== SHARE_DOCUMENT_MESSAGES_PATH && /^(components|share-document)\//.test(path.relative(SOURCE_ROOT, file).replace(/\\/g, '/'))
   ));
   for (const file of drawn) {
     for (const match of readFileSync(file, 'utf8').matchAll(KEY_LITERAL)) {

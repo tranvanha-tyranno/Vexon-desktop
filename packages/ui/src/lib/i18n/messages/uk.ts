@@ -356,6 +356,7 @@ export const dict: Record<I18nKey, string> = {
   "common.language.turkish": "Турецька",
   "common.language.arabic": "Арабська",
   "common.language.hebrew": "Іврит",
+  "common.language.vietnamese": "В’єтнамська",
   "common.language.dutch": "Нідерландська",
   "common.revealPath.finder": "Показати у Finder",
   "common.revealPath.fileExplorer": "Відкрити у File Explorer",

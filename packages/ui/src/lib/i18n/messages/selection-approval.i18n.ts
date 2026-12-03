@@ -75,4 +75,9 @@ export const selectionApprovalI18n = {
     'settings.openchamber.visual.field.selectionApprovalText': '選取文字贊同文案',
     'settings.openchamber.visual.field.selectionApprovalTextInfo': '選取助手文字後，贊同快捷操作使用的自訂回饋。留空使用預設文案。',
   },
+  vi: {
+    "chat.textSelection.title.approveSelection": "Chấp thuận đoạn đã chọn",
+    "settings.openchamber.visual.field.selectionApprovalText": "Nội dung chấp thuận đoạn đã chọn",
+    "settings.openchamber.visual.field.selectionApprovalTextInfo": "Phản hồi tùy chỉnh cho phím tắt chấp thuận trên đoạn văn bản đã chọn của trợ lý. Để trống để dùng mặc định.",
+  },
 };

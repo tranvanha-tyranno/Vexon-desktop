@@ -329,6 +329,28 @@ const he = {
   shareAnswersTitle: '{count} תשובות לדפים ששותפו',
 };
 
+const vi = {
+  readyTitle: '{agent_name} đã sẵn sàng',
+  readyMessage: '{model_name} đã hoàn thành tác vụ',
+  errorTitle: 'Lỗi công cụ',
+  errorBody: 'Đã xảy ra lỗi',
+  questionTitle: 'Cần phản hồi',
+  questionBody: 'Agent đang chờ câu trả lời của bạn',
+  permissionTitle: 'Cần cấp quyền',
+  permissionBody: 'Agent đang chờ bạn phê duyệt',
+  planModeTitle: 'Chuyển sang chế độ kế hoạch',
+  buildModeTitle: 'Chuyển sang chế độ xây dựng',
+  reviewCleanTitle: 'Hoàn tất xem xét',
+  reviewCleanBody: 'Không còn vấn đề nào',
+  reviewDisputedTitle: 'Cần bạn quyết định về phần xem xét',
+  reviewDisputedBody: 'Một số phát hiện vẫn đang tranh luận',
+  reviewLimitTitle: 'Đã dừng xem xét sau năm vòng',
+  reviewLimitBody: 'Vẫn còn vấn đề chưa giải quyết',
+  reviewFailedTitle: 'Xem xét thất bại',
+  shareAnswerTitle: '{label} đã trả lời “{title}”',
+  shareAnswersTitle: '{count} câu trả lời cho các trang đã chia sẻ',
+};
+
 export const NOTIFICATION_TEXT_BY_LOCALE = {
   en,
   de,
@@ -345,6 +367,7 @@ export const NOTIFICATION_TEXT_BY_LOCALE = {
   tr,
   ar,
   he,
+  vi,
 };
 
 const DEFAULT_NOTIFICATION_LOCALE = 'en';

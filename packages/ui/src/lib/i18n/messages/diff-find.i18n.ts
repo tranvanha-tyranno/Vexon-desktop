@@ -150,4 +150,14 @@ export const diffFindI18n = {
     'diffFind.searchingAria': 'הקבצים עדיין נטענים…',
     'diffFind.failedCount': 'קבצים שלא ניתן היה לחפש בהם: {count}',
   },
+  vi: {
+    "diffFind.placeholder": "Tìm trong thay đổi",
+    "diffFind.nextAria": "Kết quả tiếp theo",
+    "diffFind.previousAria": "Kết quả trước",
+    "diffFind.closeAria": "Đóng tìm kiếm",
+    "diffFind.noMatches": "Không có kết quả",
+    "diffFind.countAria": "{current} trên {total}",
+    "diffFind.searchingAria": "Vẫn đang đọc tệp…",
+    "diffFind.failedCount": "Tệp không tìm kiếm được: {count}",
+  },
 };

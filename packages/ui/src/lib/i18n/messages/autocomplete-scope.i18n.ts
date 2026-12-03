@@ -105,4 +105,11 @@ export const autocompleteScopeI18n = {
     'chat.autocomplete.scope.openchamber': 'openchamber',
     'chat.autocomplete.skillsEmpty': 'לא נמצאו מיומנויות',
   },
+  vi: {
+    "chat.autocomplete.scope.user": "cá nhân",
+    "chat.autocomplete.scope.project": "dự án",
+    "chat.autocomplete.scope.opencode": "opencode",
+    "chat.autocomplete.scope.openchamber": "openchamber",
+    "chat.autocomplete.skillsEmpty": "Không tìm thấy kỹ năng nào",
+  },
 } as const;

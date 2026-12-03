@@ -169,4 +169,15 @@ export const settingsHintsI18n = {
     'settings.remoteInstances.clientAuth.addDevice.transport.lanNeedsDesktopAccess': '設定桌面 UI 密碼，並允許本機網路中的其他裝置開啟此應用程式。',
     'settings.remoteInstances.clientAuth.addDevice.transport.openNetworkSettings': '開啟網路設定',
   },
+  vi: {
+    "chat.auto.toast.unavailable.title": "Chế độ Tự động không khả dụng",
+    "chat.auto.toast.unavailable.description": "Không có nhà cung cấp phân loại nào phản hồi, nên cuộc trò chuyện đã chuyển sang model khác.",
+    "chat.auto.toast.unavailable.action": "Mở cài đặt",
+    "smallModel.toast.unavailable.action": "Mở cài đặt",
+    "settings.skills.catalog.add.toast.privateRepoNoIdentity": "Kho mã này ở chế độ riêng tư. Hãy thêm danh tính Git có quyền truy cập rồi quét lại.",
+    "settings.skills.catalog.add.toast.setUpIdentity": "Thiết lập danh tính",
+    "settings.skills.catalog.shared.auth.identitiesHint": "Cấu hình danh tính tại Cài đặt → Git → Danh tính.",
+    "settings.remoteInstances.clientAuth.addDevice.transport.lanNeedsDesktopAccess": "Đặt mật khẩu giao diện máy tính và cho phép các thiết bị khác trong mạng cục bộ mở ứng dụng này.",
+    "settings.remoteInstances.clientAuth.addDevice.transport.openNetworkSettings": "Mở cài đặt mạng",
+  },
 } as const;

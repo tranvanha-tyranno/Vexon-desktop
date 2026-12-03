@@ -195,4 +195,17 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.invalidPattern': 'הביטוי הרגולרי הזה אינו תקין.',
     'sidebarFilesTree.contentSearch.failed': 'החיפוש נכשל: {message}',
   },
+  vi: {
+    "sidebarFilesTree.search.mode.aria": "Chế độ tìm kiếm",
+    "sidebarFilesTree.search.mode.names": "Tên tệp",
+    "sidebarFilesTree.search.mode.contents": "Nội dung tệp",
+    "sidebarFilesTree.search.contentsPlaceholder": "Tìm trong tệp...",
+    "sidebarFilesTree.search.regexTitle": "Dùng biểu thức chính quy",
+    "sidebarFilesTree.contentSearch.empty": "Không có kết quả khớp.",
+    "sidebarFilesTree.contentSearch.limit": "Hiển thị {count} kết quả khớp đầu tiên.",
+    "sidebarFilesTree.contentSearch.deadline": "Tìm kiếm đã dừng sau 30 giây nên danh sách có thể chưa đầy đủ.",
+    "sidebarFilesTree.contentSearch.unavailable": "Máy chủ này không tìm được nội dung tệp vì không có ripgrep.",
+    "sidebarFilesTree.contentSearch.invalidPattern": "Biểu thức chính quy không hợp lệ.",
+    "sidebarFilesTree.contentSearch.failed": "Tìm kiếm thất bại: {message}",
+  },
 } as const;

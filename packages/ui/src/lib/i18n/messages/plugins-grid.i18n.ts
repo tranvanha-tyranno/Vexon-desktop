@@ -180,4 +180,16 @@ export const pluginsGridI18n = {
     'settings.plugins.grid.scope.project': 'פרויקט',
     'settings.plugins.page.back': 'כל התוספים',
   },
+  vi: {
+    "settings.plugins.grid.actionsAria": "Thao tác cho {name}",
+    "settings.common.sidebar.searchPlaceholder": "Tìm kiếm",
+    "settings.common.sidebar.noMatches": "Không có kết quả nào khớp với \"{query}\".",
+    "settings.plugins.grid.description": "Các plugin OpenCode từ npm, đường dẫn cục bộ và tệp plugin. Mở một plugin để chỉnh sửa. Công tắc trên mỗi thẻ thuộc về OpenChamber và áp dụng cho mọi dự án của bạn. Ứng dụng terminal OpenCode và các máy chủ OpenCode khác vẫn tải plugin đó.",
+    "settings.plugins.grid.searchPlaceholder": "Tìm plugin",
+    "settings.plugins.grid.addHint": "Gói npm hoặc đường dẫn cục bộ",
+    "settings.plugins.grid.noMatches": "Không có plugin nào khớp với \"{query}\".",
+    "settings.plugins.grid.empty": "Chưa có plugin nào.",
+    "settings.plugins.grid.scope.project": "Dự án",
+    "settings.plugins.page.back": "Tất cả plugin",
+  },
 } as const;

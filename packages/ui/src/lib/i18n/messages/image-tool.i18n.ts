@@ -195,4 +195,17 @@ export const imageToolI18n = {
     'chat.image.download': 'הורדת התמונה',
     'chat.image.downloadFailed': 'לא ניתן לשמור את התמונה.',
   },
+  vi: {
+    "settings.openchamber.tools.field.agentImageTool": "Công cụ hình ảnh của agent",
+    "settings.openchamber.tools.field.agentImageToolSummary": "Cho phép agent tạo và chỉnh sửa hình ảnh bằng model bạn chọn, tính phí theo nhà cung cấp tương ứng.",
+    "settings.openchamber.tools.field.agentImageToolAria": "Bật công cụ hình ảnh của agent",
+    "settings.openchamber.tools.imageModel.label": "Model hình ảnh",
+    "settings.openchamber.tools.imageModel.aria": "Model hình ảnh",
+    "settings.openchamber.tools.imageModel.placeholder": "Chọn một model",
+    "settings.openchamber.tools.imageModel.empty": "Không có model hình ảnh nào trong các nhà cung cấp của bạn",
+    "settings.openchamber.tools.imageModel.loadFailed": "Không tải được danh sách model",
+    "settings.openchamber.tools.imageModel.unavailable": "{model} (không khả dụng)",
+    "chat.image.download": "Tải hình ảnh xuống",
+    "chat.image.downloadFailed": "Không lưu được hình ảnh.",
+  },
 } as const;

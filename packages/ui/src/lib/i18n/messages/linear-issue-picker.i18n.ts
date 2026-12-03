@@ -75,4 +75,9 @@ export const linearIssuePickerI18n = {
     'chat.workStatus.linkedIssues.openTrackerItem': 'פתח את {identifier} ב-{provider}',
     'session.newWorktree.actions.startFromTrackerItem': 'Issue מ-{provider}',
   },
+  vi: {
+    "chat.chatInput.actions.linkTrackerItem": "Liên kết issue {provider}",
+    "chat.workStatus.linkedIssues.openTrackerItem": "Mở {identifier} trong {provider}",
+    "session.newWorktree.actions.startFromTrackerItem": "Một issue {provider}",
+  },
 } as const;
