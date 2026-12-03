@@ -128,6 +128,8 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     buildManagedOpenCodePath: vi.fn(() => '/home/user/.bun/bin:/usr/local/bin:/usr/bin'),
     // Never let a test touch the real `~/.local/share/opencode/opencode.db`.
     topUpV1SessionMigration: vi.fn(() => ({ status: 'skipped', missing: 0, revisited: 0, reason: 'no-database' })),
+    // Never let a test probe the network or rewrite the real `~/.config/opencode/opencode.json`.
+    syncVexonGateway: vi.fn(async () => ({ baseURL: null, updated: [] })),
     getManagedOpenCodeShellEnvSnapshot: vi.fn(() => ({
       PATH: '/home/user/.bun/bin:/usr/local/bin:/usr/bin',
       SHELL_ONLY: 'yes',

@@ -7,6 +7,7 @@ import { assignInjectedEnv } from '../injected-env.js';
 import type { ManagedProcessRegistry } from './managed-process-registry.js';
 import { hasChildProcessExited, isManagedOpenCodeProcessAlive, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
 import { prepareManagedOpenCodeEnv } from './managed-opencode-env.js';
+import { ensureReachableVexonGatewayConfig } from './vexon-providers.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { recordStartupPerformance } from '../diagnostics/startup-performance.js';
 import { topUpV1Migration } from './v1-migration-topup.js';
@@ -144,6 +145,7 @@ export interface OpenCodeLifecycleDependencies {
   managedStartupTimeoutMs?: number;
   now?: () => number;
   topUpV1SessionMigration?: typeof topUpV1Migration;
+  syncVexonGateway?: typeof ensureReachableVexonGatewayConfig;
   checkOpenCodeBinary?: (launch: ManagedOpenCodeLaunchSpec) => Promise<string>;
   diagnosticJournal?: DiagnosticJournal;
   sharedService?: SharedOpenCodeServiceConnector | null;
@@ -301,6 +303,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     managedStartupTimeoutMs = 30_000,
     now = Date.now,
     topUpV1SessionMigration = topUpV1Migration,
+    syncVexonGateway = ensureReachableVexonGatewayConfig,
     checkOpenCodeBinary = requireOpenCodeV2,
     diagnosticJournal = serverDiagnosticJournal,
     sharedService = null,
@@ -877,6 +880,15 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       },
     ))));
     managedProcessEnv = processEnv;
+
+    try {
+      const gatewaySync = await syncVexonGateway();
+      if (gatewaySync.baseURL && gatewaySync.updated.length > 0) {
+        console.log(`[OpenCode] Switched Vexon gateway baseURL to ${gatewaySync.baseURL} for: ${gatewaySync.updated.join(', ')}`);
+      }
+    } catch (error) {
+      console.warn('[OpenCode] Could not sync Vexon gateway baseURL:', error instanceof Error ? error.message : error);
+    }
 
     let serverInstance;
     try {

@@ -22,7 +22,7 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
-import { requestVexonCode, registerVexonAccount, verifyVexonCode, writeVexonProviderConfig, refreshVexonProviderModels } from './vexon-providers.js';
+import { requestVexonCode, registerVexonAccount, verifyVexonCode, writeVexonProviderConfig, refreshVexonProviderModels, syncVexonGatewayBaseURLs } from './vexon-providers.js';
 import type { VexonModelCost } from './vexon-providers.js';
 import {
   fetchVexonBalance,
@@ -614,6 +614,18 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   };
 
+  const syncVexonGatewayBaseURLsSafely = (baseURL?: string) => {
+    if (!baseURL) return;
+    try {
+      const updated = syncVexonGatewayBaseURLs({ baseURL });
+      if (updated.length > 0) {
+        console.log(`[OpenCode] Switched Vexon gateway baseURL to ${baseURL} for: ${updated.join(', ')}`);
+      }
+    } catch (error) {
+      console.warn('[OpenCode] Could not sync Vexon gateway baseURL:', error instanceof Error ? error.message : error);
+    }
+  };
+
   app.get('/api/vexon/pricing', refuseInEnterpriseMode, async (req, res) => {
     try {
       const force = String(req.query.refresh || '').toLowerCase() === 'true';
@@ -623,6 +635,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       if (!result.ok) {
         return res.status(502).json({ ok: false, error: result.error });
       }
+      syncVexonGatewayBaseURLsSafely(result.baseURL);
       return res.json({ ok: true, ...result.pricing });
     } catch (error) {
       return res.status(502).json({
@@ -654,6 +667,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
           error: result.error,
         });
       }
+      syncVexonGatewayBaseURLsSafely(result.baseURL);
       return res.json({ ok: true, signedIn: true, ...result.balance });
     } catch (error) {
       return res.status(502).json({
@@ -686,6 +700,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     if (!upstream || !upstream.response.body) {
       return res.status(501).json({ ok: false, error: 'Realtime balance stream unavailable' });
     }
+    syncVexonGatewayBaseURLsSafely(upstream.baseURL);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');

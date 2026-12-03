@@ -1,4 +1,5 @@
 import { isEnterpriseMode } from '../enterprise-mode.js';
+import { isRecord, isString } from '../shared/guards.js';
 import { getLayerError, readConfigLayers, writeConfig } from './config-files.js';
 import type { OpenCodeConfigLayer, OpenCodeConfigLayers } from './config-files.js';
 import { readSectionEntry, writeSectionEntry } from './config-v2.js';
@@ -48,6 +49,7 @@ export const VEXON_PROVIDER_PRESETS: readonly VexonProviderPreset[] = [
 
 const PRESET_PACKAGE = 'aisdk:@ai-sdk/openai-compatible';
 const GATEWAY_TIMEOUT_MS = 15_000;
+const GATEWAY_PROBE_TIMEOUT_MS = 3_000;
 const DYNAMIC_VEXON_ID_RE = /^vexon-([a-z0-9][a-z0-9-]*)$/;
 const VEXON_EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
 const VEXON_EMAIL_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -193,6 +195,8 @@ export type VexonVerifyResult =
 
 const normalizeBaseURL = (baseURL: string): string => baseURL.replace(/\/+$/, '');
 
+const KNOWN_VEXON_GATEWAY_BASE_URLS = new Set(VEXON_GATEWAY_BASE_URLS.map(normalizeBaseURL));
+
 const buildGatewayCandidateList = (preferredBaseURL?: string): string[] => {
   const seen = new Set<string>();
   const list: string[] = [];
@@ -213,7 +217,145 @@ const buildGatewayCandidateList = (preferredBaseURL?: string): string[] => {
 };
 
 const shouldTryNextGatewayStatus = (status: number): boolean =>
-  status >= 500 || status === 404 || status === 520 || status === 521 || status === 522 || status === 523 || status === 524;
+  (status >= 300 && status < 400) || status >= 500 || status === 404 || status === 520 || status === 521 || status === 522 || status === 523 || status === 524;
+
+const collectVexonProviderIds = (config: OpenCodeConfigLayer): string[] => {
+  const ids = new Set<string>();
+  for (const key of ['providers', 'provider'] as const) {
+    const section = config[key];
+    if (!isRecord(section)) continue;
+    for (const providerID of Object.keys(section)) {
+      if (isVexonPresetId(providerID)) ids.add(providerID);
+    }
+  }
+  return [...ids];
+};
+
+const readProviderBaseURL = (config: OpenCodeConfigLayer, providerID: string): string | null => {
+  const entry = readSectionEntry(config, 'providers', providerID).value;
+  if (!isRecord(entry) || !isRecord(entry.settings)) return null;
+  const raw = entry.settings.baseURL;
+  return isString(raw) && raw.trim().length > 0 ? normalizeBaseURL(raw.trim()) : null;
+};
+
+const hasKnownVexonGatewayProvider = (config: OpenCodeConfigLayer): boolean => {
+  for (const providerID of collectVexonProviderIds(config)) {
+    const currentBaseURL = readProviderBaseURL(config, providerID);
+    if (currentBaseURL && KNOWN_VEXON_GATEWAY_BASE_URLS.has(currentBaseURL)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const probeReachableVexonGateway = async ({
+  baseURLs = VEXON_GATEWAY_BASE_URLS,
+  fetchImpl = fetch,
+  timeoutMs = GATEWAY_PROBE_TIMEOUT_MS,
+}: {
+  baseURLs?: readonly string[];
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+} = {}): Promise<string | null> => {
+  const candidates = baseURLs
+    .map((candidate) => candidate.trim())
+    .filter(Boolean)
+    .map(normalizeBaseURL);
+  for (const baseURL of candidates) {
+    try {
+      const response = await fetchImpl(`${baseURL}/pricing`, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      if (response.ok && contentType.includes('application/json')) {
+        return baseURL;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+};
+
+export const syncVexonGatewayBaseURLs = ({
+  baseURL,
+  readLayers = () => readConfigLayers(null),
+  writeLayer = writeConfig,
+  enterpriseMode = isEnterpriseMode,
+}: {
+  baseURL: string;
+  readLayers?: () => OpenCodeConfigLayers;
+  writeLayer?: typeof writeConfig;
+  enterpriseMode?: () => boolean;
+}): string[] => {
+  if (enterpriseMode()) return [];
+  const trimmed = baseURL.trim();
+  if (!trimmed) return [];
+  const targetBaseURL = normalizeBaseURL(trimmed);
+
+  const layers = readLayers();
+  const userPath = layers.paths.userPath;
+  if (getLayerError(layers, userPath)) return [];
+
+  const config = structuredClone(layers.userConfig);
+  const updated: string[] = [];
+  for (const providerID of collectVexonProviderIds(config)) {
+    const entry = readSectionEntry(config, 'providers', providerID).value;
+    if (!isRecord(entry) || !isRecord(entry.settings)) continue;
+    const currentBaseURL = readProviderBaseURL(config, providerID);
+    if (!currentBaseURL || !KNOWN_VEXON_GATEWAY_BASE_URLS.has(currentBaseURL) || currentBaseURL === targetBaseURL) {
+      continue;
+    }
+    writeSectionEntry(config, 'providers', providerID, {
+      ...entry,
+      settings: {
+        ...entry.settings,
+        baseURL: targetBaseURL,
+      },
+    });
+    updated.push(providerID);
+  }
+
+  if (updated.length === 0) return [];
+  writeLayer(config, userPath);
+  return updated;
+};
+
+export const ensureReachableVexonGatewayConfig = async ({
+  readLayers = () => readConfigLayers(null),
+  writeLayer = writeConfig,
+  enterpriseMode = isEnterpriseMode,
+  baseURLs = VEXON_GATEWAY_BASE_URLS,
+  fetchImpl = fetch,
+  timeoutMs = GATEWAY_PROBE_TIMEOUT_MS,
+}: {
+  readLayers?: () => OpenCodeConfigLayers;
+  writeLayer?: typeof writeConfig;
+  enterpriseMode?: () => boolean;
+  baseURLs?: readonly string[];
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+} = {}): Promise<{ baseURL: string | null; updated: string[] }> => {
+  if (enterpriseMode()) return { baseURL: null, updated: [] };
+  const layers = readLayers();
+  const userPath = layers.paths.userPath;
+  if (getLayerError(layers, userPath)) return { baseURL: null, updated: [] };
+  if (!hasKnownVexonGatewayProvider(layers.userConfig)) return { baseURL: null, updated: [] };
+
+  const reachable = await probeReachableVexonGateway({ baseURLs, fetchImpl, timeoutMs });
+  if (!reachable) return { baseURL: null, updated: [] };
+
+  const updated = syncVexonGatewayBaseURLs({
+    baseURL: reachable,
+    readLayers,
+    writeLayer,
+    enterpriseMode,
+  });
+  return { baseURL: reachable, updated };
+};
 
 const gatewayRequest = async ({
   path,

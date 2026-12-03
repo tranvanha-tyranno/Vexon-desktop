@@ -4,10 +4,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  ensureReachableVexonGatewayConfig,
   isValidVexonEmail,
+  probeReachableVexonGateway,
   refreshVexonProviderModels,
   registerVexonAccount,
   requestVexonCode,
+  syncVexonGatewayBaseURLs,
   verifyVexonCode,
   writeVexonProviderConfig,
   VEXON_DEFAULT_CONTEXT_TOKENS,
@@ -455,5 +458,104 @@ describe('refreshVexonProviderModels', () => {
     });
     expect(result.ok).toBe(false);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('Vexon gateway reachability sync', () => {
+  it('skips TLS failures, redirects, and HTML block pages when probing for a reachable gateway', async () => {
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url === 'https://vexonshop.shop/v1/pricing') {
+        return new Error('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
+      }
+      if (url === 'https://vexon.luminostech.tech/v1/pricing') {
+        return new Response('<html>blocked</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      if (url === 'https://api.vexonshop.shop/v1/pricing') {
+        return jsonResponse({ currency: 'USD', models: {} });
+      }
+      return new Response('', { status: 302, headers: { location: 'https://portal.local/' } });
+    });
+
+    await expect(probeReachableVexonGateway({ fetchImpl })).resolves.toBe('https://api.vexonshop.shop/v1');
+    expect(calls.map((c) => c.url)).toEqual(VEXON_GATEWAY_BASE_URLS.map((base) => `${base}/pricing`));
+  });
+
+  it('rewrites known Vexon gateway baseURLs while preserving models and custom provider URLs', () => {
+    const writes = [];
+    const config = {
+      providers: {
+        'vexon-codex': {
+          package: 'aisdk:@ai-sdk/openai-compatible',
+          name: 'Vexon Codex',
+          settings: { baseURL: 'https://vexonshop.shop/v1', timeout: 30_000 },
+          models: { 'gpt-5-codex': { modelID: 'gpt-5-codex', name: 'GPT-5 Codex' } },
+        },
+        'vexon-qwen': {
+          package: 'aisdk:@ai-sdk/openai-compatible',
+          name: 'Vexon Qwen',
+          settings: { baseURL: 'https://vexonshop.shop/v1/' },
+        },
+        'vexon-anthropic': {
+          package: 'aisdk:@ai-sdk/openai-compatible',
+          name: 'Custom Anthropic',
+          settings: { baseURL: 'https://self.example/v1' },
+        },
+      },
+    };
+
+    const updated = syncVexonGatewayBaseURLs({
+      baseURL: 'https://vexon.luminostech.tech/v1',
+      readLayers: layersFor('/cfg/opencode.json', config),
+      writeLayer: (next, filePath) => writes.push({ next: structuredClone(next), filePath }),
+    });
+
+    expect(updated).toEqual(['vexon-codex', 'vexon-qwen']);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].next.providers['vexon-codex']).toEqual({
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      name: 'Vexon Codex',
+      settings: { baseURL: 'https://vexon.luminostech.tech/v1', timeout: 30_000 },
+      models: { 'gpt-5-codex': { modelID: 'gpt-5-codex', name: 'GPT-5 Codex' } },
+    });
+    expect(writes[0].next.providers['vexon-qwen'].settings.baseURL).toBe('https://vexon.luminostech.tech/v1');
+    expect(writes[0].next.providers['vexon-anthropic'].settings.baseURL).toBe('https://self.example/v1');
+  });
+
+  it('switches opencode.json to the fallback gateway when primary fails and leaves it alone when offline', async () => {
+    const config = {
+      providers: {
+        'vexon-codex': {
+          package: 'aisdk:@ai-sdk/openai-compatible',
+          name: 'Vexon Codex',
+          settings: { baseURL: 'https://vexonshop.shop/v1' },
+        },
+      },
+    };
+
+    const writes = [];
+    const { fetchImpl } = gateway((url) => {
+      if (url === 'https://vexonshop.shop/v1/pricing') return new Error('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
+      if (url === 'https://vexon.luminostech.tech/v1/pricing') return jsonResponse({ currency: 'USD', models: {} });
+      return new Error('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
+    });
+
+    const synced = await ensureReachableVexonGatewayConfig({
+      readLayers: layersFor('/cfg/opencode.json', config),
+      writeLayer: (next) => writes.push(structuredClone(next)),
+      fetchImpl,
+    });
+
+    expect(synced).toEqual({ baseURL: 'https://vexon.luminostech.tech/v1', updated: ['vexon-codex'] });
+    expect(writes).toHaveLength(1);
+    expect(writes[0].providers['vexon-codex'].settings.baseURL).toBe('https://vexon.luminostech.tech/v1');
+
+    const offlineWrites = [];
+    const offline = await ensureReachableVexonGatewayConfig({
+      readLayers: layersFor('/cfg/opencode.json', config),
+      writeLayer: (next) => offlineWrites.push(next),
+      fetchImpl: async () => { throw new Error('offline'); },
+    });
+    expect(offline).toEqual({ baseURL: null, updated: [] });
+    expect(offlineWrites).toEqual([]);
   });
 });

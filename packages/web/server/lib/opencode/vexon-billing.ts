@@ -32,12 +32,13 @@ export interface VexonBalanceSnapshot {
   unit: string;
   updatedAt: string | null;
   lastTransaction?: VexonBalanceTransaction;
+  transactions?: VexonBalanceTransaction[];
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const PRICING_CACHE_TTL_MS = 5 * 60_000;
 
-let cachedPricing: { expiresAt: number; value: VexonPricingSnapshot } | null = null;
+let cachedPricing: { expiresAt: number; value: VexonPricingSnapshot; baseURL?: string } | null = null;
 
 const finiteNumberSchema = z.union([
   z.number().finite(),
@@ -137,6 +138,10 @@ const balanceRootSchema = z.object({
   lastTransaction: transactionSchema.optional().catch(undefined),
   last_transaction: transactionSchema.optional().catch(undefined),
   transaction: transactionSchema.optional().catch(undefined),
+  transactions: z.array(z.unknown()).optional().catch(undefined),
+  recentTransactions: z.array(z.unknown()).optional().catch(undefined),
+  recent_transactions: z.array(z.unknown()).optional().catch(undefined),
+  history: z.array(z.unknown()).optional().catch(undefined),
 }).passthrough();
 
 const balanceEnvelopeSchema = z.object({
@@ -148,7 +153,7 @@ type ParsedPriceEntry = z.infer<typeof modelPriceEntrySchema>;
 const normalizeBaseURL = (baseURL: string): string => baseURL.replace(/\/+$/, '');
 
 const shouldTryNextGatewayStatus = (status: number): boolean =>
-  status >= 500 || status === 404 || status === 520 || status === 521 || status === 522 || status === 523 || status === 524;
+  (status >= 300 && status < 400) || status >= 500 || status === 404 || status === 520 || status === 521 || status === 522 || status === 523 || status === 524;
 
 const toModelPrice = (
   parsed: ParsedPriceEntry,
@@ -218,6 +223,18 @@ export const normalizeVexonPricingPayload = (payload: JsonValue | null): VexonPr
   return { currency, unit, updatedAt, models };
 };
 
+const toBalanceTransaction = (raw: z.infer<typeof transactionSchema>): VexonBalanceTransaction | null => {
+  const delta = raw.delta ?? raw.amount ?? raw.change;
+  if (delta === undefined) return null;
+  return {
+    id: raw.id ?? raw.txId ?? raw.tx_id,
+    delta,
+    reason: raw.reason ?? raw.type,
+    model: raw.model ?? raw.modelId ?? raw.model_id,
+    createdAt: raw.createdAt ?? raw.created_at,
+  };
+};
+
 export const normalizeVexonBalancePayload = (payload: JsonValue | null): VexonBalanceSnapshot | null => {
   const unwrapped = balanceEnvelopeSchema.safeParse(payload);
   const direct = unwrapped.success ? null : balanceRootSchema.safeParse(payload);
@@ -236,16 +253,7 @@ export const normalizeVexonBalancePayload = (payload: JsonValue | null): VexonBa
   const rawTx = root.lastTransaction ?? root.last_transaction ?? root.transaction;
   let lastTransaction: VexonBalanceTransaction | undefined;
   if (rawTx) {
-    const delta = rawTx.delta ?? rawTx.amount ?? rawTx.change;
-    if (delta !== undefined) {
-      lastTransaction = {
-        id: rawTx.id ?? rawTx.txId ?? rawTx.tx_id,
-        delta,
-        reason: rawTx.reason ?? rawTx.type,
-        model: rawTx.model ?? rawTx.modelId ?? rawTx.model_id,
-        createdAt: rawTx.createdAt ?? rawTx.created_at,
-      };
-    }
+    lastTransaction = toBalanceTransaction(rawTx) ?? undefined;
   } else if (root.delta !== undefined && root.delta !== 0) {
     lastTransaction = {
       id: root.txId ?? root.tx_id,
@@ -256,6 +264,21 @@ export const normalizeVexonBalancePayload = (payload: JsonValue | null): VexonBa
     };
   }
 
+  const rawHistory = root.transactions ?? root.recentTransactions ?? root.recent_transactions ?? root.history;
+  const transactions: VexonBalanceTransaction[] = [];
+  if (Array.isArray(rawHistory)) {
+    for (const entry of rawHistory) {
+      const parsed = transactionSchema.safeParse(entry);
+      if (!parsed.success) continue;
+      const normalized = toBalanceTransaction(parsed.data);
+      if (normalized) transactions.push(normalized);
+      if (transactions.length >= 20) break;
+    }
+  }
+  if (!lastTransaction && transactions.length > 0) {
+    lastTransaction = transactions[0];
+  }
+
   const snapshot: VexonBalanceSnapshot = {
     balance,
     currency,
@@ -264,6 +287,9 @@ export const normalizeVexonBalancePayload = (payload: JsonValue | null): VexonBa
   };
   if (lastTransaction) {
     snapshot.lastTransaction = lastTransaction;
+  }
+  if (transactions.length > 0) {
+    snapshot.transactions = transactions;
   }
   return snapshot;
 };
@@ -365,9 +391,11 @@ export const fetchVexonPricing = async ({
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   force?: boolean;
-} = {}): Promise<{ ok: true; pricing: VexonPricingSnapshot } | { ok: false; error: string }> => {
+} = {}): Promise<{ ok: true; pricing: VexonPricingSnapshot; baseURL?: string } | { ok: false; error: string }> => {
   if (!force && cachedPricing && Date.now() < cachedPricing.expiresAt) {
-    return { ok: true, pricing: cachedPricing.value };
+    return cachedPricing.baseURL
+      ? { ok: true, pricing: cachedPricing.value, baseURL: cachedPricing.baseURL }
+      : { ok: true, pricing: cachedPricing.value };
   }
 
   const result = await gatewayGet({
@@ -391,8 +419,8 @@ export const fetchVexonPricing = async ({
     return { ok: false, error: 'Invalid pricing payload from Vexon' };
   }
 
-  cachedPricing = { expiresAt: Date.now() + PRICING_CACHE_TTL_MS, value: pricing };
-  return { ok: true, pricing };
+  cachedPricing = { expiresAt: Date.now() + PRICING_CACHE_TTL_MS, value: pricing, baseURL: result.baseURL };
+  return { ok: true, pricing, baseURL: result.baseURL };
 };
 
 export const clearVexonPricingCache = () => {
@@ -409,7 +437,7 @@ export const fetchVexonBalance = async ({
   baseURLs?: readonly string[];
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
-}): Promise<{ ok: true; balance: VexonBalanceSnapshot } | { ok: false; error: string; statusCode?: number }> => {
+}): Promise<{ ok: true; balance: VexonBalanceSnapshot; baseURL?: string } | { ok: false; error: string; statusCode?: number }> => {
   const trimmedKey = apiKey.trim();
   if (!trimmedKey) {
     return { ok: false, error: 'Vexon API key is required', statusCode: 401 };
@@ -436,7 +464,7 @@ export const fetchVexonBalance = async ({
     return { ok: false, error: 'Invalid balance payload from Vexon', statusCode: 502 };
   }
 
-  return { ok: true, balance };
+  return { ok: true, balance, baseURL: result.baseURL };
 };
 
 export const openVexonBalanceStream = async ({

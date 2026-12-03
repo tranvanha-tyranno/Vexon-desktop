@@ -2,6 +2,21 @@ import type { ReleaseNotesRelease } from '@/components/update/releaseNotes';
 
 export const VEXON_RELEASE_NOTES: ReleaseNotesRelease[] = [
   {
+    version: '1.2.5',
+    date: '2026-12-03',
+    title: 'Automatic Vexon Gateway Failover',
+    intro: null,
+    groups: [
+      {
+        key: 'fixes',
+        bullets: [
+          'Automatically probes Vexon gateway domains before starting OpenCode and switches opencode.json provider baseURLs to a reachable fallback domain when the primary domain is blocked',
+          'Syncs provider baseURLs automatically when pricing or balance requests succeed on a fallback domain after switching networks, while preserving custom provider URLs',
+        ],
+      },
+    ],
+  },
+  {
     version: '1.2.4',
     date: '2026-12-03',
     title: 'Vietnamese Language Support',
