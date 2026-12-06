@@ -786,9 +786,7 @@ export function DesktopHostSwitcherDialog({
     }
   }, [t]);
 
-  if (!isDesktopShell()) {
-    return null;
-  }
+  if (!isDesktopShell()) return null;
 
   const desktopAvailable = isDesktopShell();
 
@@ -1074,6 +1072,7 @@ export function DesktopHostSwitcherDialog({
     </>
   );
 
+  const modalLayerProps = embedded ? {} : { backdropProps: { className: 'z-[9999]' }, layerClassName: 'z-[9999]' };
   const switchDialog = (
     <Dialog
       open={switchModal.open}
@@ -1089,7 +1088,7 @@ export function DesktopHostSwitcherDialog({
         }));
       }}
     >
-      <DialogContent className="w-[min(28rem,calc(100vw-2rem))] max-w-none">
+      <DialogContent className="w-[min(28rem,calc(100vw-2rem))] max-w-none" {...modalLayerProps}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {switchModal.error ? <Icon name="loader-4" className="h-4 w-4" /> : <Spinner className="h-4 w-4" />}
@@ -1143,7 +1142,7 @@ export function DesktopHostSwitcherDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="w-[min(42rem,calc(100vw-2rem))] max-w-none max-h-[70vh] flex flex-col overflow-hidden gap-3">
+        <DialogContent className="w-[min(42rem,calc(100vw-2rem))] max-w-none max-h-[70vh] flex flex-col overflow-hidden gap-3" {...modalLayerProps}>
           {content}
         </DialogContent>
       </Dialog>
@@ -1156,9 +1155,7 @@ export function DesktopHostSwitcherInline() {
   const [open, setOpen] = React.useState(false);
   const { t } = useI18n();
 
-  if (!isDesktopShell()) {
-    return null;
-  }
+  if (!isDesktopShell()) return null;
 
   return (
     <>
@@ -1173,7 +1170,7 @@ export function DesktopHostSwitcherInline() {
         <Icon name="server" className="h-4 w-4" />
         {t('desktopHostSwitcher.actions.switchInstance')}
       </Button>
-      <DesktopHostSwitcherDialog open={open} onOpenChange={setOpen} />
+      <DesktopHostSwitcherDialog open={open} onOpenChange={setOpen} onHostSwitched={() => setOpen(false)} />
     </>
   );
 }

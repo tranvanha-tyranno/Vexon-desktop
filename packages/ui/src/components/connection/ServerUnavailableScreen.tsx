@@ -29,7 +29,7 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
   const checking = useServerAvailabilityStore((state) => state.checking);
   const [busy, setBusy] = React.useState<'restart' | 'logs' | null>(null);
   const restart = restartActionFor(unavailable);
-  const remoteDesktop = isDesktopShell() && !isVSCodeRuntime() && restart === null;
+  const showHostSwitcher = isDesktopShell() && !isVSCodeRuntime();
 
   const runRestart = async () => {
     setBusy('restart');
@@ -85,7 +85,7 @@ const ServerUnavailableNotice: React.FC<{ unavailable: ServerUnavailability; set
               {t('connection.unavailable.copyLogs')}
             </Button>
           </div>
-          {remoteDesktop ? (
+          {showHostSwitcher ? (
             <div className="w-full">
               <DesktopHostSwitcherInline />
             </div>

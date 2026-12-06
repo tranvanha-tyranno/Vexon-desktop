@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { fetchConnectedServerVersion, isServerBeforeOpenCode2 } from './serverCompatibility';
+import { fetchConnectedServerVersion, fetchOutdatedServerVersion, isServerBeforeOpenCode2 } from './serverCompatibility';
 
 const answer = (status: number, body: string) => async () => new Response(body, { status });
 
 describe('isServerBeforeOpenCode2', () => {
-  test('flags only a server whose major version is below 2', () => {
+  test('flags only a server whose major version is below 2 without OpenCode 2 capabilities', () => {
     expect(isServerBeforeOpenCode2('1.24.2')).toBe(true);
     expect(isServerBeforeOpenCode2('0.9.0')).toBe(true);
+    expect(isServerBeforeOpenCode2('1.2.5', ['api.runtime-url.v1', 'api.session-index.v1'])).toBe(false);
     expect(isServerBeforeOpenCode2('2.0.0')).toBe(false);
     expect(isServerBeforeOpenCode2('2.1.1')).toBe(false);
     expect(isServerBeforeOpenCode2('10.0.0')).toBe(false);
@@ -30,5 +31,23 @@ describe('fetchConnectedServerVersion', () => {
     expect(await fetchConnectedServerVersion(signal, answer(500, '{}'))).toBeNull();
     expect(await fetchConnectedServerVersion(signal, answer(200, '<!doctype html>'))).toBeNull();
     expect(await fetchConnectedServerVersion(signal, answer(200, JSON.stringify({ status: 'ok' })))).toBeNull();
+  });
+});
+
+describe('fetchOutdatedServerVersion', () => {
+  const signal = new AbortController().signal;
+
+  test('flags pre-2.0 servers without OpenCode 2 capabilities and accepts 1.x servers that advertise them', async () => {
+    expect(await fetchOutdatedServerVersion(signal, answer(200, JSON.stringify({
+      status: 'ok',
+      openchamberVersion: '1.24.2',
+      compatibility: { capabilities: ['api.runtime-url.v1'] },
+    })))).toBe('1.24.2');
+
+    expect(await fetchOutdatedServerVersion(signal, answer(200, JSON.stringify({
+      status: 'ok',
+      openchamberVersion: '1.2.5',
+      compatibility: { capabilities: ['api.runtime-url.v1', 'api.session-index.v1'] },
+    })))).toBeNull();
   });
 });

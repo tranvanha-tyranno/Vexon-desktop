@@ -62,7 +62,7 @@ mock.module('@/lib/runtime-switch', () => ({
 mock.module('@/lib/desktopRelayRestore', () => ({ scheduleDesktopHostCandidateRefresh: () => undefined }));
 
 const { I18nProvider } = await import('@/lib/i18n');
-const { DesktopHostSwitcherDialog } = await import('./DesktopHostSwitcher');
+const { DesktopHostSwitcherDialog, DesktopHostSwitcherInline } = await import('./DesktopHostSwitcher');
 const { isDesktopHostStatusPending } = await import('@/lib/desktopHostStatus');
 afterEach(() => {
   releaseBackground();
@@ -117,6 +117,34 @@ test('a failed switch check keeps its dialog open, and Retry switches once the h
 
     expect(switches.some((entry) => entry.apiBaseUrl === plainHost.apiUrl)).toBe(true);
     expect(button('Retry')).toBeUndefined();
+  } finally {
+    await act(async () => mounted.unmount());
+  }
+});
+
+test('inline host switcher layers its dialog above full-screen overlays and closes after switching', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const mounted = createRoot(container);
+  try {
+    plainStatus = 'ok';
+    await act(async () => {
+      mounted.render(<I18nProvider><DesktopHostSwitcherInline /></I18nProvider>);
+    });
+    const trigger = container.querySelector<HTMLButtonElement>('[data-oc-host-switcher]');
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger!.click());
+
+    const layer = document.body.querySelector<HTMLElement>('[data-slot="dialog-layer"]');
+    const overlay = document.body.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
+    expect(layer?.className).toContain('z-[9999]');
+    expect(overlay?.className).toContain('z-[9999]');
+
+    const row = [...document.body.querySelectorAll<HTMLElement>('button')]
+      .find((element) => element.getAttribute('aria-label')?.includes('Switch to Plain server'));
+    expect(row).toBeDefined();
+    await act(async () => row!.click());
+    expect(document.body.querySelector('[data-slot="dialog-layer"]')).toBeNull();
   } finally {
     await act(async () => mounted.unmount());
   }

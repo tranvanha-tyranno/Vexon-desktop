@@ -292,11 +292,12 @@ version and session requests use sanitized custom headers and the client bearer
 token. Older servers without identity metadata remain supported. HTTP 401 and
 403 mean authentication is required, not that the instance is offline.
 
-`/api/version` must advertise `api.runtime-url.v1` and report an
-`openchamberVersion` of 2 or later, or the host is Incompatible and the app asks
-to update OpenChamber on the server. A server before 2.0 runs OpenCode 1.x with
-the same API version and capabilities, so its own version is the only thing that
-tells it apart. A version that does not parse does not block.
+`/api/version` must advertise `api.runtime-url.v1` and either advertise
+`api.session-index.v1` (OpenCode 2.x servers, including 1.x branded builds) or
+report an `openchamberVersion` of 2 or later, or the host is Incompatible and
+the app asks to update OpenChamber on the server. A server before 2.0 without
+`api.session-index.v1` runs OpenCode 1.x with `api.runtime-url.v1`, so its
+version tells it apart. A version that does not parse does not block.
 
 The Incompatible recovery screen can ask the host to update itself
 (`desktop_host_update_server`, local pages only, `remote-host-update.mjs`). The

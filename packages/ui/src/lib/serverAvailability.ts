@@ -43,7 +43,7 @@ const readOpenChamberHealth = async (url: string): Promise<HealthVerdict> => {
   }
   serverAnswered = true;
   const parsed = healthFields.safeParse(await response.json().catch(() => null));
-  if (!response.ok || !parsed.success) return 'opencode';
+  if (!response.ok || !parsed.success) return 'server';
   if (parsed.data.isOpenCodeReady) return 'healthy';
   return parsed.data.lastOpenCodeError ? 'opencode' : 'starting';
 };

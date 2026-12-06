@@ -2,6 +2,22 @@ import type { ReleaseNotesRelease } from '@/components/update/releaseNotes';
 
 export const VEXON_RELEASE_NOTES: ReleaseNotesRelease[] = [
   {
+    version: '1.2.6',
+    date: '2026-12-06',
+    title: 'Reliable Instance Switching & Local Compatibility Fix',
+    intro: null,
+    groups: [
+      {
+        key: 'fixes',
+        bullets: [
+          'Fixed direct host compatibility checks marking Vexon 1.x Local and direct servers as Incompatible by recognizing OpenCode 2 server capabilities',
+          'Fixed the instance switcher dialog opening behind the Server Unavailable overlay on Desktop, which locked the window when a connected server closed',
+          'Always show the instance switcher on the Desktop Server Unavailable screen and classify non-OK health responses from closed servers as server downtime',
+        ],
+      },
+    ],
+  },
+  {
     version: '1.2.5',
     date: '2026-12-03',
     title: 'Automatic Vexon Gateway Failover',

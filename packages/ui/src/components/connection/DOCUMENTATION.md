@@ -8,18 +8,19 @@
 
 - It is the one place a dead server is reported. A session or directory read that fails while the app shows a cached copy keeps showing the copy; nothing per session or per directory offers a retry for a server that is down.
 - Health is read only while the connection is down, after a 6 s grace period, every 5 s while the screen shows, and never while the window is hidden. A connected app makes no health requests for it.
-- The verdict comes from OpenChamber's `/health`: no answer means OpenChamber is down (`server`); OpenCode not ready with `lastOpenCodeError` set means OpenCode is down (`opencode`); not ready without an error is a start or a restart, and shows nothing (the server reports no separate starting flag: `openCodeRunning` is false until OpenCode is ready). VS Code has no OpenChamber server, so OpenCode's own health decides there.
+- The verdict comes from OpenChamber's `/health`: no answer, a non-OK HTTP status, or a non-health body means OpenChamber is down (`server`); OpenCode not ready with `lastOpenCodeError` set means OpenCode is down (`opencode`); not ready without an error is a start or a restart, and shows nothing (the server reports no separate starting flag: `openCodeRunning` is false until OpenCode is ready). VS Code has no OpenChamber server, so OpenCode's own health decides there.
 - The Capacitor app without a configured server checks nothing: its server picker stays reachable.
 - A runtime switch while a check is in flight discards that answer and starts the new runtime's grace period.
 - The desktop window on its own local server never shows the screen while main is still starting that server. Main holds the window's requests to the server's address until it listens, so a health request then times out instead of being refused; until the server has answered once in this page, or main reported it already started when the page loaded (`__OPENCHAMBER_LOCAL_SERVER_STARTED__`), that timeout reads as starting. A startup that fails ends the app in main, so only a server that was up and went away shows the screen.
 - The app stays mounted under the screen, cached content included, and the screen leaves on its own once the connection is back. While it shows, the startup recovery screen does not replace the app.
+- Desktop always offers the inline host switcher on this screen (local or remote, server or OpenCode down), and its modal dialog layers above the screen (`z-[9999]` over `z-[9998]`) so switching instances is never trapped behind the overlay.
 
 ## Actions per runtime
 
 | Runtime | OpenCode down | OpenChamber down |
 |---|---|---|
-| Desktop, local server | Restart OpenCode (server reload route) | Restart OpenChamber (`desktop_restart`) |
-| Desktop, remote host | Restart OpenCode | Host switcher; nothing to restart from here |
+| Desktop, local server | Restart OpenCode (server reload route), host switcher | Restart OpenChamber (`desktop_restart`), host switcher |
+| Desktop, remote host | Restart OpenCode, host switcher | Host switcher; nothing to restart from here |
 | Web, hosted mobile | Restart OpenCode | Check again only |
 | Capacitor | Restart OpenCode | Check again only |
 | VS Code | Restart through the extension (`settings.restartOpenCode`) | Same |

@@ -28,6 +28,12 @@ describe('the server-unavailable screen', () => {
     expect(useServerAvailabilityStore.getState().unavailable).toBe('server');
   });
 
+  test('says OpenChamber does not answer when a proxy returns a non-OK health response', async () => {
+    answer(async () => new Response('Bad Gateway', { status: 502 }));
+    await checkServerAvailability();
+    expect(useServerAvailabilityStore.getState().unavailable).toBe('server');
+  });
+
   test('says OpenCode does not answer when OpenChamber reports it stopped', async () => {
     answer(async () => health({ openCodeRunning: false, isOpenCodeReady: false, lastOpenCodeError: 'exited before serving (code 1)' }));
     await checkServerAvailability();

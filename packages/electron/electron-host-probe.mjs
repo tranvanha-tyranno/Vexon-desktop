@@ -18,7 +18,12 @@ const buildProbeUrl = (url, pathname) => {
   }
 };
 
-const isServerBeforeOpenCode2 = (version) => {
+const OPENCODE_2_CAPABILITY = 'api.session-index.v1';
+
+const isServerBeforeOpenCode2 = (version, capabilities = []) => {
+  if (Array.isArray(capabilities) && capabilities.includes(OPENCODE_2_CAPABILITY)) {
+    return false;
+  }
   const major = /^(\d+)\./.exec(version)?.[1];
   return major !== undefined && Number(major) < 2;
 };
@@ -32,7 +37,7 @@ const classifyVersionPayload = (payload) => {
   if (!Array.isArray(compatibility.capabilities) || !compatibility.capabilities.includes('api.runtime-url.v1')) {
     return 'incompatible';
   }
-  if (isServerBeforeOpenCode2(openchamberVersion)) {
+  if (isServerBeforeOpenCode2(openchamberVersion, compatibility.capabilities)) {
     return 'incompatible';
   }
   if (compatibility.apiVersion !== 1 || compatibility.minClientApiVersion > 1) {
