@@ -70,6 +70,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'コードを送信中...',
   'settings.providers.presets.signIn.codeLabel': 'メールのコード',
   'settings.providers.presets.signIn.codeSent': '{email} にコードを送信しました。有効期限は 10 分です。',
+  'settings.providers.presets.signIn.deliveryUnknown': 'コードの送信を確認できませんでした。{email} にコードが届いたら、ここに入力してください。',
   'settings.providers.presets.signIn.verify': '確認して接続',
   'settings.providers.presets.signIn.verifying': 'モデルを接続中...',
   'settings.providers.presets.signIn.changeEmail': '別のメールを使う',

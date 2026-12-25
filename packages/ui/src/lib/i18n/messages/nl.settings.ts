@@ -72,6 +72,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'Code wordt verstuurd...',
   'settings.providers.presets.signIn.codeLabel': 'Code uit de e-mail',
   'settings.providers.presets.signIn.codeSent': 'Er is een code onderweg naar {email}. Die verloopt na 10 minuten.',
+  'settings.providers.presets.signIn.deliveryUnknown': 'De verzending is niet bevestigd. Als je een code ontvangt op {email}, voer die dan hier in.',
   'settings.providers.presets.signIn.verify': 'Bevestigen en koppelen',
   'settings.providers.presets.signIn.verifying': 'Modellen worden gekoppeld...',
   'settings.providers.presets.signIn.changeEmail': 'Ander e-mailadres gebruiken',

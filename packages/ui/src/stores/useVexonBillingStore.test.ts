@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import {
   formatVexonBalance,
   formatVexonBalanceDelta,
@@ -6,6 +6,15 @@ import {
   lookupVexonModelPrice,
   useVexonBillingStore,
 } from './useVexonBillingStore';
+
+const deferredResponse = () => {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+const realSetImmediate = setImmediate;
+const nextTurn = () => new Promise<void>((resolve) => realSetImmediate(resolve));
 
 describe('useVexonBillingStore', () => {
   beforeEach(() => {
@@ -60,6 +69,82 @@ describe('useVexonBillingStore', () => {
       currency: 'USD',
     });
     expect(useVexonBillingStore.getState().recentDeltas).toHaveLength(1);
+  });
+
+  test('keeps the gateway refund reason in the latest transaction and history', () => {
+    const store = useVexonBillingStore.getState();
+    store.applyRealtimeBalance({ balance: 98, txId: 'r1', delta: -2, reason: 'refund' });
+    expect(useVexonBillingStore.getState().lastTransaction?.reason).toBe('refund');
+    expect(useVexonBillingStore.getState().transactions[0]?.reason).toBe('refund');
+
+    store.applyRealtimeBalance({ balance: 97, reason: 'refund', lastTransaction: { id: 'r2', delta: -1 } });
+    expect(useVexonBillingStore.getState().lastTransaction?.reason).toBe('refund');
+    expect(useVexonBillingStore.getState().transactions[0]?.reason).toBe('refund');
+
+    store.applyRealtimeBalance({ balance: 96, reason: 'other', lastTransaction: { id: 'r3', delta: -1, reason: 'fee' } });
+    expect(useVexonBillingStore.getState().transactions[0]?.reason).toBe('fee');
+  });
+
+  test.each(['old', 'new'])('keeps account reads separate when the %s request finishes first', async (first) => {
+    const store = useVexonBillingStore.getState();
+    const old = deferredResponse();
+    const current = deferredResponse();
+    const network = spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(() => old.promise)
+      .mockImplementation(() => current.promise);
+    try {
+      const loadA = store.loadBalance();
+      await nextTurn();
+      store.resetBalance();
+      expect(useVexonBillingStore.getState().isLoadingBalance).toBe(false);
+      const loadB = store.loadBalance();
+      await nextTurn();
+      expect(network.mock.calls).toHaveLength(2);
+
+      const answerB = Response.json({ ok: true, signedIn: true, balance: 42 });
+      if (first === 'new') {
+        current.resolve(answerB);
+        await loadB;
+      }
+      old.resolve(Response.json({ ok: true, signedIn: true, balance: 100, lastTransaction: { id: 'old', delta: -1 } }));
+      await loadA;
+      if (first === 'old') {
+        expect(useVexonBillingStore.getState()).toMatchObject({ balance: null, isLoadingBalance: true });
+        const refreshB = store.loadBalance();
+        current.resolve(answerB);
+        await Promise.all([loadB, refreshB]);
+        expect(network.mock.calls).toHaveLength(2);
+      }
+      expect(useVexonBillingStore.getState()).toMatchObject({
+        balance: 42, isLoadingBalance: false, lastTransaction: null, transactions: [], recentDeltas: [],
+      });
+    } finally {
+      old.resolve(new Response(null, { status: 503 }));
+      current.resolve(new Response(null, { status: 503 }));
+      network.mockRestore();
+    }
+  });
+
+  test('does not retry a failed bootstrap after sign-out while the header stays mounted', async () => {
+    const store = useVexonBillingStore.getState();
+    const old = deferredResponse();
+    const network = spyOn(globalThis, 'fetch').mockImplementation(() => old.promise);
+    const stop = store.startRealtime();
+    try {
+      await nextTurn();
+      jest.useFakeTimers();
+      store.resetBalance();
+      old.resolve(new Response(null, { status: 503 }));
+      await nextTurn();
+      jest.advanceTimersByTime(10_000);
+      await nextTurn();
+      expect(network.mock.calls).toHaveLength(1);
+      expect(useVexonBillingStore.getState().isLoadingBalance).toBe(false);
+    } finally {
+      stop();
+      jest.useRealTimers();
+      network.mockRestore();
+    }
   });
 
   test('retries initial balance load when backend returns 503 during startup', async () => {

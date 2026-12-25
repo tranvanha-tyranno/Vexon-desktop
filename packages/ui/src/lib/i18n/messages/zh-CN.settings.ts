@@ -70,6 +70,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': '正在发送验证码...',
   'settings.providers.presets.signIn.codeLabel': '邮件中的验证码',
   'settings.providers.presets.signIn.codeSent': '验证码已发往 {email}，10 分钟内有效。',
+  'settings.providers.presets.signIn.deliveryUnknown': '无法确认验证码是否已发送。如果 {email} 收到验证码，请在此输入。',
   'settings.providers.presets.signIn.verify': '验证并连接',
   'settings.providers.presets.signIn.verifying': '正在连接模型...',
   'settings.providers.presets.signIn.changeEmail': '使用其他邮箱',

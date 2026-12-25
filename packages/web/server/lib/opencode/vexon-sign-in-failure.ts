@@ -22,37 +22,26 @@ export const readVexonSignInFailure = (error: Error | string) => failureSchema.s
   code: 'login_failed',
 };
 
-export const gatewayErrorSchema = z.object({ error: z.string().trim().min(1) }).passthrough();
+const success = z.object({ error: z.never().optional() });
 
-const gatewayErrorCodeSchema = z.object({ code: z.string().trim().min(1) }).passthrough();
+export const gatewayCheckEmailSchema = success.extend({ valid: z.literal(true), exists: z.boolean() });
 
-export const gatewayCheckEmailSchema = z.object({
-  valid: z.boolean().optional(),
-  exists: z.boolean().optional(),
-  code: z.string().trim().min(1).optional(),
-  reason: z.string().trim().min(1).optional(),
-  error: z.string().trim().min(1).optional(),
-}).passthrough();
+// Older gateways acknowledge login with ok and omit status on registration.
+export const gatewayLoginSchema = success.extend({
+  pending: z.literal(true).optional(),
+  ok: z.literal(true).optional(),
+}).refine((reply) => reply.pending || reply.ok);
 
-export const gatewayKeysSchema = z.object({ keys: z.record(z.string(), z.string().trim().min(1)) });
+export const gatewayRegisterSchema = success.extend({
+  ok: z.literal(true), created: z.literal(true), status: z.literal('code-sent').optional(),
+});
 
-export const readGatewayError = (text: string) => {
-  try {
-    return gatewayErrorSchema.safeParse(JSON.parse(text)).data?.error ?? null;
-  } catch {
-    return null;
-  }
-};
-
-export const readGatewayErrorCode = (text: string) => {
-  try {
-    return gatewayErrorCodeSchema.safeParse(JSON.parse(text)).data?.code ?? null;
-  } catch {
-    return null;
-  }
-};
+export const gatewayKeysSchema = success.extend({
+  keys: z.record(z.string().trim().min(1), z.string().trim().min(1)).refine((keys) => Object.keys(keys).length > 0),
+});
 
 export const retryAfterSecondsOf = (response: Response) => {
-  const raw = Number(response.headers.get('retry-after'));
-  return Number.isFinite(raw) && raw > 0 ? Math.ceil(raw) : undefined;
+  const raw = response.headers.get('retry-after')?.trim();
+  const seconds = Number(raw);
+  return raw && /^\d+$/.test(raw) && Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
 };

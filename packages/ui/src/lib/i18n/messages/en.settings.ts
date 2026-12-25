@@ -1773,6 +1773,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'Sending code...',
   'settings.providers.presets.signIn.codeLabel': 'Code from the email',
   'settings.providers.presets.signIn.codeSent': 'A code is on its way to {email}. It expires in 10 minutes.',
+  'settings.providers.presets.signIn.deliveryUnknown': 'We could not confirm the send. If a code arrives at {email}, enter it here.',
   'settings.providers.presets.signIn.verify': 'Verify and connect',
   'settings.providers.presets.signIn.verifying': 'Connecting models...',
   'settings.providers.presets.signIn.changeEmail': 'Use another email',

@@ -47,6 +47,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'Kod gönderiliyor...',
   'settings.providers.presets.signIn.codeLabel': 'E-postadaki kod',
   'settings.providers.presets.signIn.codeSent': '{email} adresine kod gönderildi. 10 dakika içinde geçerliliğini yitirir.',
+  'settings.providers.presets.signIn.deliveryUnknown': 'Kodun gönderildiği doğrulanamadı. {email} adresine bir kod gelirse buraya girin.',
   'settings.providers.presets.signIn.verify': 'Doğrula ve bağlan',
   'settings.providers.presets.signIn.verifying': 'Modeller bağlanıyor...',
   'settings.providers.presets.signIn.changeEmail': 'Başka e-posta kullan',

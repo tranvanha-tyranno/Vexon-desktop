@@ -10,11 +10,39 @@ import {
   formatVexonBalance,
   formatVexonBalanceDelta,
   useVexonBillingStore,
+  type VexonBalanceTransaction,
 } from '@/stores/useVexonBillingStore';
+import { getCurrentIntlLocale } from '@/lib/i18n';
 import { useShallow } from 'zustand/react/shallow';
 
 const BALANCE_TWEEN_MS = 520;
 const VEXON_SHOP_URL = 'https://vexonshop.shop';
+
+const formatTransactionTime = (iso?: string): string | null => {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  try {
+    return new Intl.DateTimeFormat(
+      getCurrentIntlLocale(),
+      sameDay
+        ? { hour: '2-digit', minute: '2-digit' }
+        : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+    ).format(date);
+  } catch {
+    return null;
+  }
+};
+
+const getTransactionLabel = (tx: VexonBalanceTransaction): string => {
+  if (tx.model?.trim()) return tx.model.trim();
+  if (tx.reason?.trim()) return tx.reason.trim();
+  return tx.delta < 0 ? 'Usage' : 'Top-up';
+};
 
 const HeaderVexonShopButtonComponent: React.FC<{ buttonClassName: string }> = ({ buttonClassName }) => (
   <Tooltip>
@@ -74,6 +102,7 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
     balanceUnit,
     balanceCurrency,
     lastTransaction,
+    transactions,
     recentDeltas,
     streamStatus,
     isLoadingBalance,
@@ -86,6 +115,7 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
     balanceUnit: state.balanceUnit,
     balanceCurrency: state.balanceCurrency,
     lastTransaction: state.lastTransaction,
+    transactions: state.transactions,
     recentDeltas: state.recentDeltas,
     streamStatus: state.streamStatus,
     isLoadingBalance: state.isLoadingBalance,
@@ -173,6 +203,9 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
 
   const formattedBalance = formatVexonBalance(balance, balanceUnit, balanceCurrency);
   const renderedBalance = formatVexonBalance(displayBalance ?? balance, balanceUnit, balanceCurrency);
+  const historyItems = transactions.length > 0
+    ? transactions.slice(0, 5)
+    : (lastTransaction ? [lastTransaction] : []);
 
   return (
     <div className="relative flex items-center" data-vexon-balance="true">
@@ -211,29 +244,89 @@ const HeaderVexonBalanceComponent: React.FC<{ buttonClassName: string }> = ({ bu
             ) : null}
           </button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">
-          <div className="flex flex-col gap-0.5 text-xs">
+        <TooltipContent side="bottom" align="end" sideOffset={6} surface="card" className="w-72 p-3">
+          <div className="flex flex-col gap-2 text-xs">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">Vexon balance</span>
-              <span className="font-medium text-foreground tabular-nums">{formattedBalance}</span>
+              <span className="text-muted-foreground font-medium">Vexon balance</span>
+              <span className="font-semibold text-foreground tabular-nums">{formattedBalance}</span>
             </div>
-            {lastTransaction ? (
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted-foreground">Last change</span>
-                <span
-                  className={cn(
-                    'tabular-nums font-medium',
-                    lastTransaction.delta < 0 ? 'text-[var(--status-error)]' : 'text-[var(--status-success)]',
-                  )}
-                >
-                  {formatVexonBalanceDelta(lastTransaction.delta, balanceUnit, balanceCurrency)}
-                  {lastTransaction.model ? ` · ${lastTransaction.model}` : ''}
+
+            <div className="border-t border-border/60 pt-2">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                  Recent history
                 </span>
+                {historyItems.length > 0 ? (
+                  <span className="text-[10px] text-muted-foreground tabular-nums">
+                    {historyItems.length}/5
+                  </span>
+                ) : null}
               </div>
-            ) : null}
-            <span className="text-[11px] text-muted-foreground">
-              {streamStatus === 'live' ? 'Realtime sync active' : 'Click to refresh balance & pricing'}
-            </span>
+
+              {historyItems.length > 0 ? (
+                <ul className="flex flex-col gap-1.5" data-vexon-balance-history="true">
+                  {historyItems.map((tx, index) => {
+                    const isDebit = tx.delta < 0;
+                    const timeLabel = formatTransactionTime(tx.createdAt);
+                    return (
+                      <li
+                        key={tx.id ?? `${tx.createdAt ?? 'tx'}-${tx.delta}-${index}`}
+                        className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={cn(
+                              'inline-flex size-4 shrink-0 items-center justify-center rounded-full',
+                              isDebit
+                                ? 'bg-[var(--status-error-background)] text-[var(--status-error)]'
+                                : 'bg-[var(--status-success-background)] text-[var(--status-success)]',
+                            )}
+                          >
+                            <Icon
+                              name={isDebit ? 'arrow-down' : 'arrow-up'}
+                              className="size-2.5"
+                              aria-hidden="true"
+                            />
+                          </span>
+                          <div className="min-w-0 flex flex-col">
+                            <span className="truncate font-medium text-foreground leading-tight">
+                              {getTransactionLabel(tx)}
+                            </span>
+                            {timeLabel ? (
+                              <span className="text-[10px] text-muted-foreground leading-tight tabular-nums">
+                                {timeLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            'shrink-0 tabular-nums font-semibold',
+                            isDebit ? 'text-[var(--status-error)]' : 'text-[var(--status-success)]',
+                          )}
+                        >
+                          {formatVexonBalanceDelta(tx.delta, balanceUnit, balanceCurrency)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="py-1 text-[11px] text-muted-foreground">
+                  No recent transactions yet
+                </p>
+              )}
+            </div>
+
+            <div className="border-t border-border/60 pt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                {streamStatus === 'live' ? (
+                  <span className="size-1.5 rounded-full bg-[var(--status-success)]" aria-hidden="true" />
+                ) : null}
+                <span>{streamStatus === 'live' ? 'Realtime sync active' : 'Click to refresh'}</span>
+              </span>
+              {streamStatus === 'live' ? <span>Click to refresh</span> : null}
+            </div>
           </div>
         </TooltipContent>
       </Tooltip>

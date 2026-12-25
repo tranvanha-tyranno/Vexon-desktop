@@ -203,6 +203,16 @@ never reaches the browser (`isCredentialListRequest` in
 `packages/web/server/lib/enterprise-mode.ts`), so the credential IDs come from
 the integration catalog.
 
+`providers/vexon-sign-in.ts` checks each reply against the requested step.
+The form locks the email while submitting. A confirmed send opens code entry.
+An uncertain send, a runtime timeout or a send cooldown also allows entry
+without claiming delivery or account creation. A code from an administrator
+may already be valid. The form shows the retry delay and waits for the user
+to submit the code. Verification returns the Vexon
+groups whose keys can be stored and the groups that failed. An unreadable
+reply leaves the current step available for retry. The form selects localized
+errors by code and uses the retry delay from the runtime on a 429.
+
 The Vexon presets (`vexon-codex`, `vexon-deepseek`, `vexon-gemini`,
 `vexon-grok`, `vexon-glm`, `vexon-kimi`, `vexon-anthropic`, and any group the
 gateway adds later) are managed by Vexon, so their provider pages are locked:

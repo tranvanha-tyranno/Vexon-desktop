@@ -1774,6 +1774,7 @@ export const settingsDict = {
   "settings.providers.presets.signIn.sending": "Đang gửi mã...",
   "settings.providers.presets.signIn.codeLabel": "Mã từ email",
   "settings.providers.presets.signIn.codeSent": "Mã đang được gửi đến {email}. Mã có hiệu lực trong 10 phút.",
+  "settings.providers.presets.signIn.deliveryUnknown": "Chưa xác nhận được mã đã gửi hay chưa. Nếu nhận được mã tại {email}, hãy nhập vào đây.",
   "settings.providers.presets.signIn.verify": "Xác minh và kết nối",
   "settings.providers.presets.signIn.verifying": "Đang kết nối model...",
   "settings.providers.presets.signIn.changeEmail": "Dùng email khác",

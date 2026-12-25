@@ -47,8 +47,10 @@ interface VexonBalanceResponse {
   unit?: string;
   updatedAt?: string | null;
   lastTransaction?: VexonBalanceTransaction;
+  transactions?: VexonBalanceTransaction[];
   delta?: number;
   txId?: string;
+  reason?: string;
   model?: string;
   error?: string;
 }
@@ -67,6 +69,7 @@ interface VexonBillingState {
   balanceUnit: string;
   balanceUpdatedAt: string | null;
   lastTransaction: VexonBalanceTransaction | null;
+  transactions: VexonBalanceTransaction[];
   recentDeltas: VexonBalanceDeltaEvent[];
   streamStatus: VexonStreamStatus;
   isLoadingBalance: boolean;
@@ -83,9 +86,72 @@ const DELTA_VISIBLE_MS = 2_800;
 const POLL_INTERVAL_MS = 6_000;
 const SSE_RETRY_DELAY_MS = 30_000;
 const BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 6_000, 10_000];
+const MAX_TRANSACTION_HISTORY = 5;
+const TRANSACTION_HISTORY_STORAGE_KEY = 'vexon:balance-history:v1';
+
+const readStoredTransactions = (): VexonBalanceTransaction[] => {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(TRANSACTION_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is VexonBalanceTransaction => (
+        Boolean(item)
+        && typeof item === 'object'
+        && typeof (item as VexonBalanceTransaction).delta === 'number'
+        && Number.isFinite((item as VexonBalanceTransaction).delta)
+        && Math.abs((item as VexonBalanceTransaction).delta) >= 1e-9
+      ))
+      .slice(0, MAX_TRANSACTION_HISTORY);
+  } catch {
+    return [];
+  }
+};
+
+const writeStoredTransactions = (items: VexonBalanceTransaction[]) => {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+  try {
+    if (items.length === 0) {
+      window.localStorage.removeItem(TRANSACTION_HISTORY_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(TRANSACTION_HISTORY_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_TRANSACTION_HISTORY)));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
+const transactionDedupKey = (tx: VexonBalanceTransaction): string => {
+  if (tx.id) return `id:${tx.id}`;
+  return `sig:${Number(tx.delta.toFixed(6))}|${tx.model ?? ''}|${tx.reason ?? ''}|${tx.createdAt ?? ''}`;
+};
+
+const mergeTransactions = (
+  incoming: VexonBalanceTransaction[],
+  existing: VexonBalanceTransaction[],
+): VexonBalanceTransaction[] => {
+  const merged: VexonBalanceTransaction[] = [];
+  const seen = new Set<string>();
+  for (const item of [...incoming, ...existing]) {
+    if (!Number.isFinite(item.delta) || Math.abs(item.delta) < 1e-9) continue;
+    const normalized: VexonBalanceTransaction = {
+      ...item,
+      delta: Number(item.delta.toFixed(6)),
+    };
+    const key = transactionDedupKey(normalized);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(normalized);
+    if (merged.length >= MAX_TRANSACTION_HISTORY) break;
+  }
+  return merged;
+};
 
 let lastPricingLoadedAt = 0;
 let pricingInFlight: Promise<void> | null = null;
+let balanceGeneration = 0;
 let balanceInFlight: Promise<boolean> | null = null;
 let activeSubscribers = 0;
 let streamAbortController: AbortController | null = null;
@@ -254,11 +320,13 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
 
   const applyBalanceUpdate = (payload: VexonBalanceResponse, allowDeltaFromDiff: boolean) => {
     if (payload.signedIn === false) {
+      writeStoredTransactions([]);
       set({
         signedIn: false,
         balance: null,
         balanceUpdatedAt: null,
         lastTransaction: null,
+        transactions: [],
         streamStatus: 'idle',
       });
       return;
@@ -270,13 +338,16 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
     const previous = get();
     const nextUnit = payload.unit?.trim() || previous.balanceUnit || 'credit';
     const nextCurrency = payload.currency?.trim() || previous.balanceCurrency || 'USD';
-    const nextTx = payload.lastTransaction ?? (
+    const timestampIso = payload.updatedAt ?? new Date().toISOString();
+    const reason = payload.lastTransaction?.reason ?? (typeof payload.reason === 'string' ? payload.reason : undefined);
+    const nextTx = payload.lastTransaction ? { ...payload.lastTransaction, reason } : (
       typeof payload.delta === 'number' && Number.isFinite(payload.delta) && payload.delta !== 0
         ? {
           id: payload.txId,
           delta: payload.delta,
+          reason,
           model: payload.model,
-          createdAt: payload.updatedAt ?? undefined,
+          createdAt: timestampIso,
         }
         : previous.lastTransaction
     );
@@ -291,13 +362,49 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
       ? Number((payload.balance - previous.balance).toFixed(6))
       : 0;
 
+    const incomingTransactions: VexonBalanceTransaction[] = [];
+    if (Array.isArray(payload.transactions) && payload.transactions.length > 0) {
+      incomingTransactions.push(...payload.transactions);
+    }
+    if (explicitDelta !== null) {
+      incomingTransactions.unshift({
+        id: payload.txId ?? payload.lastTransaction?.id,
+        delta: explicitDelta,
+        reason,
+        model: payload.model ?? payload.lastTransaction?.model,
+        createdAt: payload.lastTransaction?.createdAt ?? timestampIso,
+      });
+    } else if (Math.abs(diffDelta) >= 1e-9) {
+      incomingTransactions.unshift({
+        id: payload.lastTransaction?.id ?? `diff-${Date.now()}-${++deltaCounter}`,
+        delta: diffDelta,
+        reason,
+        model: payload.lastTransaction?.model,
+        createdAt: payload.lastTransaction?.createdAt ?? timestampIso,
+      });
+    } else if (payload.lastTransaction && Math.abs(payload.lastTransaction.delta) >= 1e-9) {
+      incomingTransactions.unshift({
+        ...payload.lastTransaction,
+        reason,
+        createdAt: payload.lastTransaction.createdAt ?? timestampIso,
+      });
+    }
+
+    const nextTransactions = incomingTransactions.length > 0
+      ? mergeTransactions(incomingTransactions, previous.transactions)
+      : previous.transactions;
+    if (nextTransactions !== previous.transactions) {
+      writeStoredTransactions(nextTransactions);
+    }
+
     set({
       signedIn: true,
       balance: payload.balance,
       balanceUnit: nextUnit,
       balanceCurrency: nextCurrency,
-      balanceUpdatedAt: payload.updatedAt ?? new Date().toISOString(),
-      lastTransaction: nextTx ?? null,
+      balanceUpdatedAt: timestampIso,
+      lastTransaction: nextTx ?? nextTransactions[0] ?? null,
+      transactions: nextTransactions,
     });
 
     if (explicitDelta !== null) {
@@ -432,8 +539,8 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
 
   const loadBalanceInternal = async (): Promise<boolean> => {
     if (balanceInFlight) return balanceInFlight;
+    const generation = balanceGeneration;
     const task = (async (): Promise<boolean> => {
-      set({ isLoadingBalance: true });
       try {
         const response = await runtimeFetch('/api/vexon/balance', {
           method: 'GET',
@@ -442,29 +549,32 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
         });
         if (!response.ok) return false;
         const payload = (await response.json().catch(() => null)) as VexonBalanceResponse | null;
-        if (!payload?.ok) return false;
+        if (!payload?.ok || generation !== balanceGeneration) return false;
         const hadInitial = get().balance !== null;
         applyBalanceUpdate(payload, hadInitial);
         return true;
       } catch {
         // Best-effort balance load
         return false;
-      } finally {
-        set({ isLoadingBalance: false });
       }
     })();
 
     balanceInFlight = task;
+    set({ isLoadingBalance: true });
     try {
       return await task;
     } finally {
-      if (balanceInFlight === task) balanceInFlight = null;
+      if (balanceInFlight === task) {
+        balanceInFlight = null;
+        set({ isLoadingBalance: false });
+      }
     }
   };
 
   const bootstrapRealtime = async () => {
+    const generation = balanceGeneration;
     const succeeded = await loadBalanceInternal();
-    if (activeSubscribers <= 0) return;
+    if (activeSubscribers <= 0 || generation !== balanceGeneration) return;
     if (!succeeded) {
       scheduleBootstrapRetry();
       return;
@@ -489,6 +599,7 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
     balanceUnit: 'credit',
     balanceUpdatedAt: null,
     lastTransaction: null,
+    transactions: readStoredTransactions(),
     recentDeltas: [],
     streamStatus: 'idle',
     isLoadingBalance: false,
@@ -566,6 +677,8 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
     },
 
     resetBalance: () => {
+      balanceGeneration += 1;
+      balanceInFlight = null;
       bootstrapRetryAttempt = 0;
       clearTimers();
       if (streamAbortController) {
@@ -573,13 +686,16 @@ export const useVexonBillingStore = create<VexonBillingState>()((set, get) => {
         streamAbortController = null;
       }
       seenTxIds.clear();
+      writeStoredTransactions([]);
       set({
         signedIn: false,
         balance: null,
         balanceUpdatedAt: null,
         lastTransaction: null,
+        transactions: [],
         recentDeltas: [],
         streamStatus: 'idle',
+        isLoadingBalance: false,
       });
     },
   };

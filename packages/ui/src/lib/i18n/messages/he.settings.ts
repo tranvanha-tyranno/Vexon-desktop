@@ -70,6 +70,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'שולח קוד...',
   'settings.providers.presets.signIn.codeLabel': 'הקוד מהאימייל',
   'settings.providers.presets.signIn.codeSent': 'קוד בדרך אל {email}. תוקפו 10 דקות.',
+  'settings.providers.presets.signIn.deliveryUnknown': 'לא ניתן לאשר שהקוד נשלח. אם יגיע קוד לכתובת {email}, יש להזין אותו כאן.',
   'settings.providers.presets.signIn.verify': 'אימות וחיבור',
   'settings.providers.presets.signIn.verifying': 'מחבר מודלים...',
   'settings.providers.presets.signIn.changeEmail': 'שימוש באימייל אחר',

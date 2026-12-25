@@ -34,6 +34,7 @@ const FAILURE_KEYS = {
   email_undeliverable: 'settings.providers.presets.signIn.emailUndeliverable',
   code_invalid: 'settings.providers.presets.signIn.codeInvalid',
   invalid_code: 'settings.providers.presets.signIn.codeRejected',
+  login_failed: 'settings.providers.presets.signIn.unavailable',
   gateway_unavailable: 'settings.providers.presets.signIn.unavailable',
   gateway_unreachable: 'settings.providers.presets.signIn.unreachable',
   register_failed: 'settings.providers.presets.signIn.registerFailed',
@@ -89,7 +90,7 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
   requireSpecificProvider = true,
 }) => {
   const { t } = useI18n();
-  const [step, setStep] = React.useState<'email' | 'register' | 'code'>('email');
+  const [step, setStep] = React.useState<'email' | 'register' | 'code' | 'delivery-unknown'>('email');
   const [email, setEmail] = React.useState('');
   const [code, setCode] = React.useState('');
   const [accountCreated, setAccountCreated] = React.useState(false);
@@ -97,10 +98,20 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
   const [message, setMessage] = React.useState<string | null>(null);
 
   const describe = (error: Error) => {
-    if (error.name === 'too_many_requests' && error.cause !== null) {
-      return t('settings.providers.presets.signIn.tooManyRequests', { seconds: Number(error.cause) });
+    if (error.name === 'too_many_requests') {
+      return typeof error.cause === 'number'
+        ? t('settings.providers.presets.signIn.tooManyRequests', { seconds: error.cause })
+        : t('sessionAuth.error.rateLimitTitle');
     }
     return t(failureKeyOf(error.name) ?? 'settings.providers.presets.signIn.failed');
+  };
+
+  const handleSendFailure = (error: unknown) => {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    if (failure.name === 'code_delivery_unknown' || failure.name === 'too_many_requests') {
+      setStep('delivery-unknown');
+    }
+    if (failure.name !== 'code_delivery_unknown') setMessage(describe(failure));
   };
 
   const submitEmail = async (event: React.FormEvent) => {
@@ -123,7 +134,7 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
         setStep('code');
       }
     } catch (error) {
-      setMessage(describe(error instanceof Error ? error : new Error(String(error))));
+      handleSendFailure(error);
     } finally {
       setBusy(false);
     }
@@ -144,7 +155,7 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
       setAccountCreated(answer.created !== false);
       setStep('code');
     } catch (error) {
-      setMessage(describe(error instanceof Error ? error : new Error(String(error))));
+      handleSendFailure(error);
     } finally {
       setBusy(false);
     }
@@ -205,6 +216,7 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
               type="email"
               autoFocus={!requireSpecificProvider}
               value={email}
+              disabled={busy}
               placeholder={t('settings.providers.presets.signIn.emailPlaceholder')}
               onChange={(event) => {
                 setEmail(event.target.value);
@@ -266,7 +278,11 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
           </Button>
         </form>
       )}
-      {step === 'code' ? (
+      {step === 'delivery-unknown' ? (
+        <p className="typography-meta text-muted-foreground">
+          {t('settings.providers.presets.signIn.deliveryUnknown', { email })}
+        </p>
+      ) : step === 'code' ? (
         <p className="typography-meta text-muted-foreground">
           {accountCreated
             ? t('settings.providers.presets.signIn.accountCreatedCodeSent', { email })

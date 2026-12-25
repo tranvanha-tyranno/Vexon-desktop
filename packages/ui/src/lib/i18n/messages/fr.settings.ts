@@ -70,6 +70,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'Envoi du code...',
   'settings.providers.presets.signIn.codeLabel': 'Code reçu par e-mail',
   'settings.providers.presets.signIn.codeSent': 'Un code part vers {email}. Il expire dans 10 minutes.',
+  'settings.providers.presets.signIn.deliveryUnknown': 'Envoi non confirmé. Si vous recevez un code à {email}, saisissez-le ici.',
   'settings.providers.presets.signIn.verify': 'Vérifier et connecter',
   'settings.providers.presets.signIn.verifying': 'Connexion des modèles...',
   'settings.providers.presets.signIn.changeEmail': 'Utiliser une autre adresse',

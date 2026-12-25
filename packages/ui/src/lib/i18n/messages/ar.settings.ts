@@ -70,6 +70,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'جارٍ إرسال الرمز...',
   'settings.providers.presets.signIn.codeLabel': 'الرمز من البريد',
   'settings.providers.presets.signIn.codeSent': 'أرسلنا رمزًا إلى {email}. تنتهي صلاحيته بعد 10 دقائق.',
+  'settings.providers.presets.signIn.deliveryUnknown': 'تعذّر تأكيد إرسال الرمز. إذا وصل رمز إلى {email}، فأدخله هنا.',
   'settings.providers.presets.signIn.verify': 'تحقّق واتصل',
   'settings.providers.presets.signIn.verifying': 'جارٍ ربط النماذج...',
   'settings.providers.presets.signIn.changeEmail': 'استخدام بريد آخر',

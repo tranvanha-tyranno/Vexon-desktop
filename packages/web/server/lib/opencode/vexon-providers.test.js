@@ -1,7 +1,10 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { registerOpenCodeRoutes } from './routes.js';
 
 import {
   ensureReachableVexonGatewayConfig,
@@ -20,8 +23,18 @@ import {
 } from './vexon-providers.js';
 
 const tempDirs = [];
+const originalFetch = globalThis.fetch;
+
+beforeEach(() => {
+  // Model enrichment uses the global fetch independently of the gateway transport.
+  globalThis.fetch = async (url) => {
+    if (String(url) === 'https://models.dev/api.json') return Response.json({});
+    throw new Error('Unexpected external request');
+  };
+});
 
 afterEach(async () => {
+  globalThis.fetch = originalFetch;
   while (tempDirs.length > 0) await fs.rm(tempDirs.pop(), { recursive: true, force: true });
 });
 
@@ -209,22 +222,37 @@ describe('verifyVexonCode', () => {
   });
 
   it('reports a wrong code as an invalid code, not as a server failure', async () => {
-    const { fetchImpl } = gateway(() => jsonResponse({ error: 'invalid_code' }, { status: 401 }));
+    const { fetchImpl, calls } = gateway(() => jsonResponse({ error: 'invalid_code' }, { status: 401 }));
     await expect(verifyVexonCode({ email: 'a@b.com', code: '123456', fetchImpl }))
       .rejects.toMatchObject({ statusCode: 401, code: 'invalid_code' });
+    expect(calls).toHaveLength(1);
   });
 
-  it('reports a gateway outage without echoing its body', async () => {
-    const { fetchImpl, calls } = gateway(() => jsonResponse({ error: 'login_failed' }, { status: 500 }));
-    await expect(verifyVexonCode({ email: 'a@b.com', code: '123456', fetchImpl }))
+  for (const [name, payload] of [
+    ['absent keys', {}], ['empty keys', { keys: {} }], ['blank group', { keys: { ' ': 'fixture' } }],
+    ['blank key', { keys: { codex: ' ' } }], ['error with keys', { error: 'invalid_code', keys: { codex: 'fixture' } }],
+  ]) {
+    it(`refuses ${name} before model discovery`, async () => {
+      const { fetchImpl, calls } = gateway(() => jsonResponse(payload));
+      await expect(verifyVexonCode({ email: 'a@example.com', code: '0'.repeat(6), fetchImpl }))
+        .rejects.toMatchObject({ statusCode: 502, code: 'login_failed' });
+      expect(calls).toHaveLength(1);
+    });
+  }
+
+  it('keeps the original failure when key issuance fails after consuming the code', async () => {
+    const { fetchImpl, calls } = gateway((url) => url.startsWith(VEXON_GATEWAY_BASE_URLS[0])
+      ? jsonResponse({ error: 'login_failed' }, { status: 500 })
+      : jsonResponse({ error: 'invalid_code' }, { status: 401 }));
+    await expect(verifyVexonCode({ email: 'a@b.com', code: '0'.repeat(6), fetchImpl }))
       .rejects.toMatchObject({ statusCode: 502, code: 'gateway_unavailable', message: 'Vexon sign-in is unavailable right now' });
-    expect(calls.map((c) => c.url)).toEqual(VEXON_GATEWAY_BASE_URLS.map((base) => `${base}/auth/verify`));
+    expect(calls).toHaveLength(1);
   });
 
   it('automatically falls back to vexon.luminostech.tech and api.vexonshop.shop when vexonshop.shop fails', async () => {
     const { fetchImpl, calls } = gateway((url, init) => {
       if (url.startsWith('https://vexonshop.shop/')) {
-        return new Error('connect ECONNREFUSED');
+        return new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
       }
       if (url === 'https://vexon.luminostech.tech/v1/auth/check-email') {
         return jsonResponse({ error: 'bad gateway' }, { status: 502 });
@@ -350,7 +378,7 @@ describe('Vexon email validation and in-app registration', () => {
         return jsonResponse({ error: 'Account already exists', code: 'account_exists' }, { status: 409 });
       }
       if (url === 'https://vexonshop.shop/v1/auth/login') {
-        return jsonResponse({ ok: true });
+        return jsonResponse({ pending: true });
       }
       return jsonResponse({ error: 'unexpected' }, { status: 500 });
     });
@@ -363,6 +391,225 @@ describe('Vexon email validation and in-app registration', () => {
       'https://vexonshop.shop/v1/auth/register',
       'https://vexonshop.shop/v1/auth/login',
     ]);
+  });
+});
+
+describe('Vexon gateway sign-in contract', () => {
+  const email = 'reader@example.com';
+  const existing = () => jsonResponse({ valid: true, exists: true });
+  const conflict = () => jsonResponse({ error: 'Account already exists', code: 'account_exists' }, { status: 409 });
+  const operations = [
+    ['check-email', requestVexonCode],
+    ['login', requestVexonCode],
+    ['register', registerVexonAccount],
+    ['verify', verifyVexonCode],
+  ];
+
+  for (const [step, run] of operations) {
+    const expectedPaths = step === 'login' ? ['/v1/auth/check-email', '/v1/auth/login'] : [`/v1/auth/${step}`];
+
+    it(`reports a proxy 408 at ${step} without replaying the request`, async () => {
+      const app = express();
+      app.use(express.json());
+      registerOpenCodeRoutes(app, {});
+      const { fetchImpl, calls } = gateway((url) => step === 'login' && url.endsWith('/check-email')
+        ? existing() : new Response('Request Timeout', { status: 408 }));
+      globalThis.fetch = fetchImpl;
+      const route = step === 'check-email' ? 'login' : step;
+      const reply = await request(app).post(`/api/provider/presets/${route}`)
+        .send(step === 'verify' ? { email, code: '0'.repeat(6) } : { email });
+      expect(reply.status).toBe(502);
+      expect(reply.body.code).toBe(step === 'check-email' || step === 'verify' ? 'login_failed' : 'code_delivery_unknown');
+      expect(calls.map(({ url }) => new URL(url).pathname)).toEqual(expectedPaths);
+    });
+
+    it(`stops at ${step} on 429 and preserves the cooldown`, async () => {
+      const { fetchImpl, calls } = gateway((url) => {
+        if (step === 'login' && url.endsWith('/check-email')) return existing();
+        const body = step === 'verify' ? { error: 'too_many_requests' } : { error: 'Too many attempts', code: 'too_many_requests' };
+        return jsonResponse(body, { status: 429, headers: { 'Retry-After': '60' } });
+      });
+      await expect(run({ email, code: '0'.repeat(6), fetchImpl }))
+        .rejects.toMatchObject({ statusCode: 429, code: 'too_many_requests', retryAfterSeconds: 60 });
+      expect(calls.map(({ url }) => new URL(url).pathname)).toEqual(expectedPaths);
+    });
+
+    it(`reports a network failure at ${step} without exposing connection details`, async () => {
+      const { fetchImpl } = gateway((url) => step === 'login' && url.endsWith('/check-email')
+        ? existing() : Object.assign(new Error('private fixture detail'), { code: 'ENOTFOUND' }));
+      await expect(run({ email, code: '0'.repeat(6), fetchImpl }))
+        .rejects.toMatchObject({ statusCode: 502, code: 'gateway_unreachable', message: 'Could not reach Vexon' });
+    });
+  }
+
+  it('does not replay a failed registration after account creation and allows a later sign-in', async () => {
+    let created = false;
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url.endsWith('/check-email')) return jsonResponse({ valid: true, exists: created });
+      if (url.endsWith('/login')) return jsonResponse({ pending: true });
+      if (created) return conflict();
+      created = true;
+      return jsonResponse({ error: 'register_failed' }, { status: 500 });
+    });
+    await expect(registerVexonAccount({ email, fetchImpl })).rejects.toMatchObject({ statusCode: 502, code: 'gateway_unavailable' });
+    expect(calls).toHaveLength(1);
+    await expect(requestVexonCode({ email, fetchImpl })).resolves.toEqual({ status: 'code-sent' });
+  });
+
+  it('preserves a login cooldown after a registration conflict', async () => {
+    const { fetchImpl, calls } = gateway((url) => url.endsWith('/register') ? conflict()
+      : jsonResponse({ error: 'Too many attempts', code: 'too_many_requests' }, { status: 429, headers: { 'Retry-After': '37' } }));
+    await expect(registerVexonAccount({ email, fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 429, code: 'too_many_requests', retryAfterSeconds: 37 });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('does not repeat a failed code send across gateway aliases', async () => {
+    const { fetchImpl, calls } = gateway((url) => url.endsWith('/check-email') ? existing()
+      : jsonResponse({ error: 'login_failed' }, { status: 500 }));
+    await expect(requestVexonCode({ email, fetchImpl })).rejects.toMatchObject({ statusCode: 502, code: 'gateway_unavailable' });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('does not return gateway diagnostics in the public failure', async () => {
+    const { fetchImpl } = gateway(() => jsonResponse({ error: 'private fixture detail' }, { status: 401 }));
+    const failure = await verifyVexonCode({ email, code: '0'.repeat(6), fetchImpl }).catch((error) => error);
+    expect(failure.code).toBe('invalid_code');
+    expect(failure.message).not.toContain('private fixture detail');
+  });
+
+  it('keeps model discovery transport details out of the verification response', async () => {
+    const { fetchImpl } = gateway((url) => url.endsWith('/verify')
+      ? jsonResponse({ keys: { codex: 'fixture' } }) : new Error('private fixture detail'));
+    const result = await verifyVexonCode({ email, code: '0'.repeat(6), fetchImpl });
+    expect(result.failed.find((entry) => entry.providerID === 'vexon-codex')?.reason).toBe('error');
+    expect(JSON.stringify(result.failed)).not.toContain('private fixture detail');
+  });
+
+  it('recognizes the current registration response after a DNS failure', async () => {
+    const { fetchImpl, calls } = gateway((url) => url.startsWith(VEXON_GATEWAY_BASE_URLS[0])
+      ? Object.assign(new Error('DNS failure'), { code: 'EAI_AGAIN' })
+      : jsonResponse({ ok: true, created: true, status: 'code-sent' }, { status: 201 }));
+    await expect(registerVexonAccount({ email, fetchImpl })).resolves.toEqual({ status: 'code-sent', created: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  for (const [step, run] of operations.slice(1)) {
+    for (const [name, failure] of [
+      ['timeout', () => new DOMException('late', 'TimeoutError')],
+      ['socket reset', () => new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })],
+      ['proxy error', () => new Response('bad gateway', { status: 502 })],
+      ['proxy timeout', () => new Response('timeout', { status: 504 })],
+    ]) {
+      it(`does not replay ${step} after a ${name}`, async () => {
+        const { fetchImpl, calls } = gateway((url) => {
+          if (url.endsWith('/check-email')) return existing();
+          if (url.startsWith(VEXON_GATEWAY_BASE_URLS[0])) return failure();
+          return jsonResponse({ error: 'too_many_requests' }, { status: 429 });
+        });
+        const expected = step !== 'verify' ? 'code_delivery_unknown'
+          : name.startsWith('proxy') ? 'gateway_unavailable' : 'gateway_unreachable';
+        await expect(run({ email, code: '0'.repeat(6), fetchImpl }))
+          .rejects.toMatchObject({ statusCode: 502, code: expected });
+        expect(calls.filter(({ url }) => url.endsWith(`/${step}`))).toHaveLength(1);
+      });
+    }
+  }
+
+  it('can repeat a read-only email check after a timeout, then sends one code', async () => {
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url.startsWith(VEXON_GATEWAY_BASE_URLS[0])) return new DOMException('late', 'TimeoutError');
+      return url.endsWith('/check-email') ? existing() : jsonResponse({ pending: true });
+    });
+    await expect(requestVexonCode({ email, fetchImpl })).resolves.toEqual({ status: 'code-sent' });
+    expect(calls.map(({ url }) => new URL(url).pathname)).toEqual(['/v1/auth/check-email', '/v1/auth/check-email', '/v1/auth/login']);
+  });
+
+  it('does not turn a failed email check into a send on another gateway', async () => {
+    const { fetchImpl, calls } = gateway((url) => url.startsWith(VEXON_GATEWAY_BASE_URLS[0])
+      ? jsonResponse({ error: 'login_failed' }, { status: 500 }) : existing());
+    await expect(requestVexonCode({ email, fetchImpl })).rejects.toMatchObject({ code: 'gateway_unavailable' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('lets the user enter a code when the registration response is interrupted', async () => {
+    const { fetchImpl, calls } = gateway(() => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('broken body')); },
+    }), { status: 201 }));
+    await expect(registerVexonAccount({ email, fetchImpl })).rejects.toMatchObject({ code: 'code_delivery_unknown' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('returns an uncertain send through the registration route when login times out after 409', async () => {
+    const app = express();
+    app.use(express.json());
+    registerOpenCodeRoutes(app, {});
+    const { fetchImpl, calls } = gateway((url) => url.endsWith('/register') ? conflict() : new DOMException('late', 'TimeoutError'));
+    globalThis.fetch = fetchImpl;
+    const result = await request(app).post('/api/provider/presets/register').send({ email });
+    expect(result.status).toBe(502);
+    expect(result.body.code).toBe('code_delivery_unknown');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('keeps a throttle even if the body stream fails', async () => {
+    const { fetchImpl } = gateway(() => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('broken body')); },
+    }), { status: 429, headers: { 'Retry-After': '60' } }));
+    await expect(registerVexonAccount({ email, fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 429, code: 'too_many_requests', retryAfterSeconds: 60 });
+  });
+
+  it('passes the cooldown through the HTTP route after a conflict and rejects invalid delays', async () => {
+    const app = express();
+    app.use(express.json());
+    registerOpenCodeRoutes(app, {});
+    for (const [delay, expected] of [['60', 60], ['1380', 1380], ['0'], ['-5'], ['1e9'], ['0.5']]) {
+      globalThis.fetch = async (url) => String(url).endsWith('/register') ? conflict()
+        : jsonResponse({ code: 'too_many_requests', error: 'Too many attempts' }, { status: 429, headers: { 'Retry-After': delay } });
+      const reply = await request(app).post('/api/provider/presets/register').send({ email });
+      expect(reply.status).toBe(429);
+      expect(reply.body.code).toBe('too_many_requests');
+      expect(reply.body.retryAfterSeconds).toBe(expected);
+      expect(reply.headers['retry-after']).toBe(expected === undefined ? undefined : delay);
+    }
+  });
+
+  it('reports unsupported registration for a gateway returning 501', async () => {
+    const { fetchImpl } = gateway(() => new Response('', { status: 501 }));
+    await expect(registerVexonAccount({ email, fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 501, code: 'registration_unavailable' });
+  });
+
+  it('does not send mail on an unrelated conflict', async () => {
+    const { fetchImpl, calls } = gateway((url) => url.endsWith('/register')
+      ? jsonResponse({ code: 'other_conflict' }, { status: 409 }) : jsonResponse({ pending: true }));
+    await expect(registerVexonAccount({ email, fetchImpl })).rejects.toMatchObject({ statusCode: 502 });
+    expect(calls).toHaveLength(1);
+  });
+
+  for (const [step, payload] of [
+    ['check-email', { valid: true }], ['check-email', { exists: false }], ['check-email', '<html>offline</html>'],
+    ['login', {}], ['login', { pending: false, ok: true }], ['login', '<html>offline</html>'],
+    ['register', { ok: true }], ['register', { ok: true, created: true, status: 'failed' }], ['register', ''],
+  ]) {
+    it(`rejects an unconfirmed ${step} reply: ${JSON.stringify(payload)}`, async () => {
+      const { fetchImpl, calls } = gateway((url) => {
+        if (!url.endsWith(`/${step}`)) return url.endsWith('/check-email') ? existing() : jsonResponse({ pending: true });
+        const status = step === 'register' ? 201 : 200;
+        return typeof payload === 'string' ? new Response(payload, { status }) : jsonResponse(payload, { status });
+      });
+      const run = step === 'register' ? registerVexonAccount : requestVexonCode;
+      await expect(run({ email, fetchImpl })).rejects.toMatchObject({ statusCode: 502, code: 'gateway_unavailable' });
+      expect(calls).toHaveLength(step === 'login' ? 2 : 1);
+    });
+  }
+
+  it('handles a connection lost while reading a response', async () => {
+    const { fetchImpl } = gateway(() => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error('private fixture detail')); },
+    })));
+    await expect(requestVexonCode({ email, fetchImpl })).rejects.toMatchObject({ statusCode: 502, code: 'gateway_unreachable' });
   });
 });
 

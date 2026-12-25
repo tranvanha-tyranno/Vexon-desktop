@@ -1934,10 +1934,25 @@ plugin sweep runs, before the managed process starts, because OpenCode reads
 providers at start. An external OpenCode is not seeded, and neither is the VS
 Code extension host, which starts its own OpenCode and does not run this module.
 
+### Why a timeout stops the sign-in request
+
+`POST /api/provider/presets/login` checks the address before requesting mail.
+Only a confirmed missing account prompts registration. A gateway without the
+check endpoint still supports direct login. `POST /api/provider/presets/register`
+switches to login on `409 account_exists`. A `500 register_failed` can mean the
+account exists but sending mail failed, so the server stops there. The next
+sign-in can request a fresh code. A 429 stops all attempts and passes the
+gateway's valid retry delay to the client.
+
+The gateway can consume a code before issuing keys. Replaying verification
+could report a valid code as wrong. Login and registration wait for the SMTP
+connection and send timeouts. If the outcome is uncertain, `code_delivery_unknown`
+lets the user enter a code that arrives late. Only a failed connection before
+dispatch or an unsupported route permits trying another gateway for these
+writes. The read-only email check can also retry transient failures.
+
 ### Why the gateway sign-in writes the provider config on the server
 
-The gateway mails a code and only the code exchange returns keys, so the two
-steps live in one place: `POST /api/provider/presets/login` forwards the email,
 `POST /api/provider/presets/verify` forwards the code, and the verify route
 writes each group's provider with its own key's model list before answering.
 Putting the exchange in the browser would need CORS on the gateway and would

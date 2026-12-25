@@ -70,6 +70,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': '코드 보내는 중...',
   'settings.providers.presets.signIn.codeLabel': '메일로 받은 코드',
   'settings.providers.presets.signIn.codeSent': '{email}(으)로 코드를 보냈습니다. 10분 후에 만료됩니다.',
+  'settings.providers.presets.signIn.deliveryUnknown': '코드 전송 여부를 확인할 수 없습니다. {email}(으)로 코드가 도착하면 여기에 입력하세요.',
   'settings.providers.presets.signIn.verify': '확인하고 연결',
   'settings.providers.presets.signIn.verifying': '모델 연결 중...',
   'settings.providers.presets.signIn.changeEmail': '다른 이메일 사용',

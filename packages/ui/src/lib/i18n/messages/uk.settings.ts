@@ -70,6 +70,7 @@ export const settingsDict = {
   'settings.providers.presets.signIn.sending': 'Надсилаємо код...',
   'settings.providers.presets.signIn.codeLabel': 'Код з листа',
   'settings.providers.presets.signIn.codeSent': 'Код уже прямує на {email}. Він дійсний 10 хвилин.',
+  'settings.providers.presets.signIn.deliveryUnknown': 'Не вдалося підтвердити надсилання коду. Якщо код надійде на {email}, введіть його тут.',
   'settings.providers.presets.signIn.verify': 'Підтвердити й підключити',
   'settings.providers.presets.signIn.verifying': 'Підключаємо моделі...',
   'settings.providers.presets.signIn.changeEmail': 'Використати іншу адресу',
