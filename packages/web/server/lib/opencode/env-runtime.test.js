@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pathToFileURL } from 'node:url';
 import { createOpenCodeEnvRuntime } from './env-runtime.js';
-import { isSupportedBundledNodeVersion, resolvePackageBundledOpenCodeServerDir } from './bundled-opencode-server.js';
+import { bundledOpenCodeServerLaunch, createLinuxMuslCheck, isSupportedBundledNodeVersion, parseNodeProbe, resolvePackageBundledOpenCodeServerDir } from './bundled-opencode-server.js';
 
 const originalOpencodeBinary = process.env.OPENCODE_BINARY;
 const originalComSpec = process.env.ComSpec;
@@ -113,10 +113,6 @@ const createRuntime = (settings, options = {}) => {
     cachedLoginShellEnvSnapshot: null,
     resolvedOpencodeBinary: null,
     resolvedOpencodeBinarySource: null,
-    useWslForOpencode: false,
-    resolvedWslBinary: null,
-    resolvedWslOpencodePath: null,
-    resolvedWslDistro: null,
     resolvedNodeBinary: null,
     resolvedBunBinary: null,
     managedOpenCodeShellEnvSnapshot: null,
@@ -187,10 +183,13 @@ describe('OpenCode env runtime', () => {
     const { runtime } = createRuntime({});
     expect(runtime.resolveManagedOpenCodeLaunchSpec(entry)).toEqual({
       binary: process.versions.bun ? expect.any(String) : process.execPath,
-      args: [entry],
+      args: ['--title=OpenCode', entry],
       env: { UV_THREADPOOL_SIZE: '32' },
       wrapperType: 'bundled-server',
+      nodeVersion: process.versions.bun ? expect.anything() : process.versions.node,
     });
+    expect(runtime.resolveManagedOpenCodeLaunchSpec(entry, { allowBundled: false }))
+      .toEqual({ binary: entry, args: [], wrapperType: null });
     const binary = createExecutable('openchamber-plain-opencode-');
     expect(runtime.resolveManagedOpenCodeLaunchSpec(binary)).toEqual({ binary, args: [], wrapperType: null });
   });
@@ -518,6 +517,126 @@ describe('OpenCode env runtime', () => {
     expect(resolvePackageBundledOpenCodeServerDir(pathToFileURL(path.join(sourceModuleDir, 'bundled-opencode-server.ts')).href)).toBeNull();
   });
 
+  describe('Linux libc detection for the web package bundled server', () => {
+    const createBuiltPackage = () => {
+      const root = createTempDir('openchamber-web-pkg-libc-');
+      const builtModuleDir = path.join(root, 'build', 'server', 'lib', 'opencode');
+      const builtServerDir = path.join(root, 'build', 'opencode-server');
+      fs.mkdirSync(builtModuleDir, { recursive: true });
+      fs.mkdirSync(path.join(builtServerDir, 'assets'), { recursive: true });
+      fs.writeFileSync(path.join(builtServerDir, 'serve.mjs'), '');
+      fs.writeFileSync(path.join(builtServerDir, 'assets', 'manifest.json'), '{}');
+      return { moduleUrl: pathToFileURL(path.join(builtModuleDir, 'bundled-opencode-server.js')).href, builtServerDir };
+    };
+
+    const createProbe = (files) => {
+      const reads = [];
+      return {
+        reads,
+        probe: {
+          read: (file, offset, length) => {
+            if (!reads.includes(file)) reads.push(file);
+            const content = files[file];
+            if (content === undefined) return null;
+            return Buffer.from(content, 'latin1').subarray(offset, offset + length);
+          },
+          realpath: () => null,
+          exists: (file) => Object.hasOwn(files, file),
+        },
+      };
+    };
+
+    // A 64-bit little-endian ELF with one program header: PT_INTERP at interpOffset, or PT_LOAD when static.
+    const elf = (interpreter, interpOffset = 120) => {
+      const interp = interpreter ? Buffer.from(`${interpreter}\0`, 'latin1') : Buffer.alloc(0);
+      const file = Buffer.alloc(Math.max(120, interpOffset + interp.length));
+      file.write('\x7fELF', 0, 'latin1');
+      file[4] = 2;
+      file[5] = 1;
+      file[6] = 1;
+      file.writeBigUInt64LE(64n, 0x20);
+      file.writeUInt16LE(56, 0x36);
+      file.writeUInt16LE(1, 0x38);
+      file.writeUInt32LE(interpreter ? 3 : 1, 64);
+      file.writeBigUInt64LE(BigInt(interpOffset), 64 + 0x08);
+      file.writeBigUInt64LE(BigInt(interp.length), 64 + 0x20);
+      interp.copy(file, interpOffset);
+      return file.toString('latin1');
+    };
+
+    const ELF_GLIBC = elf('/lib64/ld-linux-x86-64.so.2');
+    const ELF_MUSL = elf('/lib/ld-musl-x86_64.so.1');
+    const ELF_STATIC = elf(null);
+    const GNU_LDD = '#! /bin/bash\n# This file is part of the GNU C Library.\n';
+
+    it('selects the bundle on glibc and skips it on musl, from the executable loader alone', () => {
+      const { moduleUrl, builtServerDir } = createBuiltPackage();
+      const glibc = createProbe({ '/node': ELF_GLIBC });
+      const musl = createProbe({ '/node': ELF_MUSL });
+
+      expect(resolvePackageBundledOpenCodeServerDir(moduleUrl, createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe: glibc.probe }))).toBe(builtServerDir);
+      expect(resolvePackageBundledOpenCodeServerDir(moduleUrl, createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe: musl.probe }))).toBeNull();
+      expect(glibc.reads).toEqual(['/node']);
+      expect(musl.reads).toEqual(['/node']);
+    });
+
+    it('falls back to ldd and the Alpine release file when the executable names no loader', () => {
+      const glibcLdd = createProbe({ '/node': ELF_STATIC, '/usr/bin/ldd': GNU_LDD });
+      const muslLdd = createProbe({ '/node': ELF_STATIC, '/usr/bin/ldd': '#!/bin/sh\nexec /lib/ld-musl-x86_64.so.1 --list -- "$@"\n' });
+      const alpine = createProbe({ '/node': ELF_STATIC, '/etc/alpine-release': '3.20.0\n' });
+
+      expect(createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe: glibcLdd.probe })()).toBe(false);
+      expect(createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe: muslLdd.probe })()).toBe(true);
+      expect(createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe: alpine.probe })()).toBe(true);
+    });
+
+    it('finds a musl loader relocated far into the executable over a GNU ldd', () => {
+      const { probe } = createProbe({ '/node': elf('/opt/relocated/lib/ld-musl-x86_64.so.1', 1 << 20), '/usr/bin/ldd': GNU_LDD });
+
+      expect(createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe })()).toBe(true);
+    });
+
+    it('probes once across repeated resolutions', () => {
+      const { moduleUrl, builtServerDir } = createBuiltPackage();
+      const { probe, reads } = createProbe({ '/node': ELF_GLIBC });
+      const isMusl = createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe });
+
+      for (let i = 0; i < 5; i += 1) {
+        expect(resolvePackageBundledOpenCodeServerDir(moduleUrl, isMusl)).toBe(builtServerDir);
+      }
+
+      expect(reads).toEqual(['/node']);
+    });
+
+    it('never takes a diagnostic report through the default check, cold or repeated', async () => {
+      const { moduleUrl } = createBuiltPackage();
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+      const getReport = vi.spyOn(process.report, 'getReport');
+      try {
+        Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+        vi.resetModules();
+        const fresh = await import('./bundled-opencode-server.js');
+        for (let i = 0; i < 3; i += 1) fresh.resolvePackageBundledOpenCodeServerDir(moduleUrl);
+        expect(getReport).not.toHaveBeenCalled();
+      } finally {
+        Object.defineProperty(process, 'platform', platform);
+        getReport.mockRestore();
+      }
+    });
+
+    it('does not cache an unreadable probe as glibc', () => {
+      const files = {};
+      const { probe } = createProbe(files);
+      const isMusl = createLinuxMuslCheck({ platform: 'linux', execPath: '/node', probe });
+
+      expect(isMusl()).toBe(false);
+      files['/node'] = ELF_MUSL;
+      expect(isMusl()).toBe(true);
+      delete files['/node'];
+      expect(isMusl()).toBe(true);
+    });
+  });
+
   it('requires Node 22.16+ or 24+ for the bundled OpenCode server', () => {
     expect(isSupportedBundledNodeVersion('v20.19.0')).toBe(false);
     expect(isSupportedBundledNodeVersion('22.12.0')).toBe(false);
@@ -530,6 +649,64 @@ describe('OpenCode env runtime', () => {
     expect(isSupportedBundledNodeVersion('v25.1.0')).toBe(true);
     expect(isSupportedBundledNodeVersion('bun')).toBe(false);
     expect(isSupportedBundledNodeVersion('')).toBe(false);
+  });
+
+  // The bundled server's Code Mode sandbox reads Float16Array.BYTES_PER_ELEMENT unguarded, and
+  // Node 22 only has Float16Array behind --js-float16array. The version alone
+  // selects the server; the probe only decides whether the launch needs the flag.
+  it('launches the bundled server with the flag on a Node that has Float16Array only behind it', () => {
+    const probe = () => ({ version: '22.24.0', float16Array: false, float16ArrayWithFlag: true });
+
+    expect(bundledOpenCodeServerLaunch('serve.mjs', () => '/fake/node22', probe).args)
+      .toEqual(['--js-float16array', '--title=OpenCode', 'serve.mjs']);
+  });
+
+  itIf(process.platform !== 'win32')('keeps the bundled server without a standalone CLI when the Node has no Float16Array even with the flag', () => {
+    const bundledEntry = createBundledServer();
+    const fakeNode = path.join(createTempDir('openchamber-node-no-float16-'), 'node');
+    fs.writeFileSync(fakeNode, '#!/bin/sh\n[ "$1" = "--js-float16array" ] && exit 9\nprintf "22.24.0|undefined"\n', { mode: 0o755 });
+    process.env.PATH = createTempDir('openchamber-empty-path-');
+    delete process.env.OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR;
+    delete process.env.OPENCODE_BINARY;
+    const emptyHome = createTempDir('openchamber-empty-home-');
+    const { runtime, state } = createRuntime({}, {
+      spawnSync: () => ({ status: 1, stdout: '', stderr: '' }),
+      homedir: () => emptyHome,
+      wellKnownOpencodePaths: [],
+    });
+    const execPath = process.execPath;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubEnv('NODE_BINARY', fakeNode);
+    process.execPath = fakeNode;
+    try {
+      expect(runtime.resolveOpencodeCliPath()).toBe(bundledEntry);
+      expect(state.resolvedOpencodeBinarySource).toBe('bundled');
+      for (let i = 0; i < 2; i += 1) {
+        const launch = runtime.resolveManagedOpenCodeLaunchSpec(bundledEntry);
+        expect(launch.binary).toBe(fakeNode);
+        expect(launch.args).toEqual(['--title=OpenCode', bundledEntry]);
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('no Float16Array'));
+    } finally {
+      process.execPath = execPath;
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
+
+  it('parses the bundled Node probe output', () => {
+    expect(parseNodeProbe('22.24.0|undefined')).toEqual({ version: '22.24.0', float16Array: false });
+    expect(parseNodeProbe('24.24.0|function')).toEqual({ version: '24.24.0', float16Array: true });
+    expect(parseNodeProbe('bun|function')).toEqual({ version: null, float16Array: true });
+    expect(parseNodeProbe('')).toEqual({ version: null, float16Array: false });
+  });
+
+  it('does not add the Float16Array flag for a Node that has it by default', () => {
+    const probe = () => ({ version: '24.24.0', float16Array: true, float16ArrayWithFlag: true });
+
+    expect(bundledOpenCodeServerLaunch('serve.mjs', () => '/fake/node24', probe).args)
+      .toEqual(['--title=OpenCode', 'serve.mjs']);
   });
 
   it('resolves the bundled OpenCode server from Electron resourcesPath', () => {
@@ -729,9 +906,6 @@ describe('OpenCode env runtime', () => {
     const { runtime, state } = createRuntime({}, { spawnSync: spawnSyncMock });
 
     expect(runtime.resolveOpencodeCliPath()).toBeNull();
-    expect(state.useWslForOpencode).toBe(false);
-    expect(state.resolvedWslBinary).toBeNull();
-    expect(state.resolvedWslOpencodePath).toBeNull();
     expect(state.resolvedOpencodeBinarySource).toBeNull();
 
     const wslCall = calls.find((call) => call.command === wslBinary);

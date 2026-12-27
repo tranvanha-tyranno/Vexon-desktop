@@ -1,7 +1,5 @@
 import React from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { shownRowsOf } from '@/lib/measure-shown-row';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -14,7 +12,10 @@ import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { savedListScrollOffset, useListScrollMemory } from '@/hooks/useListScrollMemory';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { Icon } from '@/components/icon/Icon';
+import { CHANGE_ROW_ESTIMATE_PX, useChangeRowVirtualizer } from './useChangeRowVirtualizer';
 import { ChangeRow } from './ChangeRow';
+import { ChangesGroupHeader } from './ChangesGroupHeader';
+import { ROW_ACTION_CLASS } from './rowAction';
 import { ChangesTreeDirectoryRow, ChangesTreeFileRow } from './ChangesTreeRows';
 import { ProgressiveRows } from './ProgressiveRows';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
@@ -27,17 +28,21 @@ import {
   type FlattenedTreeRow,
 } from './changesTree';
 import type { GitStatus } from '@/lib/api/types';
+import type { ChangedFile } from '../diffView/types';
+import { stillChanged } from '../diffView/changedFiles';
 import { useDeviceInfo } from '@/lib/device';
 import { longPressHandlers } from '@/lib/longPress';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
+import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
 import { useI18n } from '@/lib/i18n';
+import { revertFileQuestion } from './workingChangeGroups';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export interface ChangesGroupConfig {
   id: string;
   title: string;
-  entries: GitStatus['files'];
+  entries: ChangedFile[];
   statsScope: 'staged' | 'working';
   actionSymbol: '+' | '-';
   actionAllLabel: string;
@@ -48,46 +53,64 @@ export interface ChangesGroupConfig {
   onRevertFile: (path: string) => void;
   showRevertActions?: boolean;
   accent?: boolean;
+  repository?: string;
+  reverting?: { paths: ReadonlySet<string>; everything: boolean };
+  diffStats?: GitStatus['diffStats'];
+  repositoryName?: string;
+  review?: { isReviewed: (path: string) => boolean; onToggle: (path: string) => void };
 }
+
+export type ChangesPanelExtraRow = { key: string; node: React.ReactNode };
 
 interface ChangesPanelProps {
   groups: ChangesGroupConfig[];
+  hiddenGroups?: ReadonlySet<string>;
+  rowsBefore?: ReadonlyMap<string, readonly ChangesPanelExtraRow[]>;
+  rowsAfter?: readonly ChangesPanelExtraRow[];
+  revertIn?: { directory: string; label: string } | null;
   diffStats: GitStatus['diffStats'];
-  revertingPaths: Set<string>;
+  revertingPaths: ReadonlySet<string>;
   isRevertingAll?: boolean;
   headerBackgroundClassName?: string;
   scrollSurface?: string;
   onVisiblePathsChange?: (paths: string[]) => void;
   onRevertAll?: (paths: string[]) => Promise<void> | void;
-  onRevertDirectory?: (paths: string[]) => Promise<void> | void;
+  onRevertDirectory?: (paths: string[], group: ChangesGroupConfig) => Promise<void> | void;
   memoryKey?: string | null;
   memoryReady?: boolean;
   selectedKey?: string | null;
   alwaysTree?: boolean;
+  nestedInRepositories?: boolean;
 }
 
-const CHANGE_LIST_VIRTUALIZE_THRESHOLD = 1000;
-const CHANGE_ROW_ESTIMATE_PX = 34;
 const VISIBLE_PREFETCH_LIMIT = 30;
 
 const ROW_PADDING_CLASSNAME = 'ps-0 pe-2';
 
 type PanelRow =
-  | { type: 'header'; key: string; groupIndex: number }
-  | { type: 'file'; key: string; groupIndex: number; file: GitStatus['files'][number]; depth: number }
-  | { type: 'directory'; key: string; groupIndex: number; directory: ChangesTreeDirectoryNode; label: string; depth: number }
+  | { type: 'header'; key: string; groupIndex: number; first: boolean }
+  | { type: 'extra'; key: string; node: React.ReactNode }
+  | { type: 'file'; key: string; groupIndex: number; file: ChangedFile; depth: number }
+  | { type: 'directory'; key: string; groupIndex: number; directory: ChangesTreeDirectoryNode<ChangedFile>; label: string; depth: number }
   | { type: 'revert-all'; key: string };
 
 type PendingDirectoryRevert = {
+  group: ChangesGroupConfig;
   path: string;
   paths: string[];
   count: number;
 };
 
+const isFileRow = (row: PanelRow): boolean => row.type === 'file';
+
 const directoryKey = (groupId: string, path: string): string => `${groupId} ${path}`;
 
 export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   groups,
+  hiddenGroups,
+  rowsBefore,
+  rowsAfter,
+  revertIn,
   diffStats,
   revertingPaths,
   isRevertingAll = false,
@@ -100,6 +123,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   memoryReady,
   selectedKey = null,
   alwaysTree = false,
+  nestedInRepositories = false,
 }) => {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
@@ -109,8 +133,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     scrollRef.current = node;
     memoryBind(node);
   }, [memoryBind]);
-  const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
-  const isTreeView = alwaysTree || gitChangesViewMode === 'tree';
+  const phoneViewMode = useUIStore(phoneChangesViewMode);
+  const isTreeView = alwaysTree || phoneViewMode === 'tree';
 
   const visibleGroups = React.useMemo(() => groups.filter((group) => group.entries.length > 0), [groups]);
 
@@ -119,10 +143,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
   if (selectedKey !== revealedKey) {
     setRevealedKey(selectedKey);
-    const split = selectedKey?.indexOf(':') ?? -1;
-    if (selectedKey && split > 0) {
-      const groupId = selectedKey.slice(0, split);
-      const path = selectedKey.slice(split + 1);
+    const selectedGroup = selectedKey ? groups.find((group) => selectedKey.startsWith(`${group.id}:`)) : undefined;
+    if (selectedKey && selectedGroup) {
+      const groupId = selectedGroup.id;
+      const path = selectedKey.slice(groupId.length + 1);
       if (collapsedGroups.has(groupId)) {
         setCollapsedGroups((previous) => {
           const next = new Set(previous);
@@ -147,26 +171,53 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   const requestRevertFile = React.useCallback(async (group: ChangesGroupConfig, path: string) => {
     const confirmed = await confirmRevertFile({
       title: t('gitView.changes.revertFileDialogTitle'),
-      message: t('gitView.changes.revertFileDescription', { path }),
+      message: revertFileQuestion(group, path, t),
       action: t('gitView.changes.revertFileConfirm'),
       destructive: true,
     });
     if (confirmed) group.onRevertFile(path);
   }, [confirmRevertFile, t]);
 
+  const revertGroups = React.useMemo(() => visibleGroups.filter((group) => (
+    stillChanged(group.entries).length > 0 && (revertIn === undefined || group.repository === revertIn?.directory)
+  )), [revertIn, visibleGroups]);
+
   const trees = React.useMemo(
     () => visibleGroups.map((group) => buildChangesTree(group.entries)),
     [visibleGroups]
   );
 
+  const repositoriesWithStaged = React.useMemo(() => {
+    if (!nestedInRepositories) return null;
+    const staged = new Set<string>();
+    for (const group of visibleGroups) {
+      if (group.statsScope === 'staged' && group.repository) {
+        staged.add(group.repository);
+      }
+    }
+    return staged;
+  }, [nestedInRepositories, visibleGroups]);
+
   const rows = React.useMemo<PanelRow[]>(() => {
     const result: PanelRow[] = [];
+    const depthOffset = nestedInRepositories ? 1 : 0;
+
+    const pushExtra = (extra: ChangesPanelExtraRow) => result.push({ type: 'extra', key: `extra:${extra.key}`, node: extra.node });
 
     visibleGroups.forEach((group, groupIndex) => {
-      result.push({ type: 'header', key: `header:${group.id}`, groupIndex });
-
-      if (collapsedGroups.has(group.id)) {
-        return;
+      rowsBefore?.get(group.id)?.forEach(pushExtra);
+      if (hiddenGroups?.has(group.id)) return;
+      const hideHeader = Boolean(
+        nestedInRepositories
+        && group.statsScope === 'working'
+        && group.repository
+        && !repositoriesWithStaged?.has(group.repository)
+      );
+      if (!hideHeader) {
+        result.push({ type: 'header', key: `header:${group.id}`, groupIndex, first: result.length === 0 || result[result.length - 1]?.type === 'extra' });
+        if (collapsedGroups.has(group.id)) {
+          return;
+        }
       }
 
       if (isTreeView) {
@@ -174,14 +225,14 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           trees[groupIndex],
           (path) => !collapsedDirectories.has(directoryKey(group.id, path)),
         );
-        treeRows.forEach((row: FlattenedTreeRow) => {
+        treeRows.forEach((row: FlattenedTreeRow<ChangedFile>) => {
           if (row.kind === 'file') {
             result.push({
               type: 'file',
               key: `${group.id}:${row.key}`,
               groupIndex,
               file: row.file,
-              depth: row.depth,
+              depth: row.depth + depthOffset,
             });
           } else {
             result.push({
@@ -190,7 +241,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               groupIndex,
               directory: row.directory,
               label: row.label,
-              depth: row.depth,
+              depth: row.depth + depthOffset,
             });
           }
         });
@@ -203,44 +254,31 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           key: `${group.id}:file:${file.path}`,
           groupIndex,
           file,
-          depth: 0,
+          depth: depthOffset,
         });
       });
     });
 
-    if (onRevertAll && visibleGroups.length > 0) {
+    rowsAfter?.forEach(pushExtra);
+    if (onRevertAll && revertGroups.length > 0) {
       result.push({ type: 'revert-all', key: 'revert-all' });
     }
 
     return result;
-  }, [collapsedDirectories, collapsedGroups, isTreeView, onRevertAll, trees, visibleGroups]);
+  }, [collapsedDirectories, collapsedGroups, hiddenGroups, isTreeView, nestedInRepositories, onRevertAll, repositoriesWithStaged, revertGroups, rowsAfter, rowsBefore, trees, visibleGroups]);
 
   const rowCount = rows.length;
-  const shouldVirtualize = rowCount >= CHANGE_LIST_VIRTUALIZE_THRESHOLD;
-  const rowVirtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
-    count: rowCount,
-    enabled: shouldVirtualize,
-    getScrollElement: () => scrollRef.current,
-    initialOffset: () => scrollRef.current?.scrollTop ?? savedListScrollOffset(memoryReady === false ? null : memoryKey),
-    ...shownRowsOf(CHANGE_ROW_ESTIMATE_PX),
-    overscan: 12,
-    getItemKey: (index) => rows[index]?.key ?? index,
+  const {
+    virtualRows, totalSize, widestRow, firstVisibleIndex, measureRow, shouldVirtualize, focusedRowHandlers,
+  } = useChangeRowVirtualizer({
+    rows,
+    kindOf: (row) => `${alwaysTree ? 'tree' : 'list'}:${row.type}`,
+    isFile: isFileRow,
+    wide: alwaysTree,
+    isMobile,
+    scrollRef,
+    savedOffset: () => savedListScrollOffset(memoryReady === false ? null : memoryKey),
   });
-  const virtualRows = rowVirtualizer.getVirtualItems();
-  const [virtualTreeWidth, setVirtualTreeWidth] = React.useState(0);
-  const measureRowElement = rowVirtualizer.measureElement;
-  const measureVirtualRow = React.useCallback((node: HTMLDivElement | null) => {
-    measureRowElement(node);
-    if (!node || !alwaysTree) return;
-    const width = node.scrollWidth;
-    setVirtualTreeWidth((previous) => (width > previous ? width : previous));
-  }, [alwaysTree, measureRowElement]);
-  const visibleStartIndex = React.useMemo(() => {
-    if (!shouldVirtualize) return 0;
-    const scrollTop = scrollRef.current?.scrollTop ?? 0;
-    const firstVisible = virtualRows.find((item) => item.end > scrollTop);
-    return firstVisible?.index ?? 0;
-  }, [shouldVirtualize, virtualRows, scrollRef]);
 
   React.useEffect(() => {
     if (!onVisiblePathsChange) {
@@ -270,14 +308,14 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     onVisiblePathsChange(
       rows
         .slice(
-          visibleStartIndex,
-          visibleStartIndex + Math.ceil((scrollRef.current?.clientHeight ?? 0) / CHANGE_ROW_ESTIMATE_PX) + VISIBLE_PREFETCH_LIMIT
+          firstVisibleIndex,
+          firstVisibleIndex + Math.ceil((scrollRef.current?.clientHeight ?? 0) / CHANGE_ROW_ESTIMATE_PX) + VISIBLE_PREFETCH_LIMIT
         )
         .map((row) => collectFromRow(row))
         .filter((value): value is string => Boolean(value))
         .slice(0, VISIBLE_PREFETCH_LIMIT)
     );
-  }, [onVisiblePathsChange, rowCount, rows, shouldVirtualize, visibleStartIndex]);
+  }, [onVisiblePathsChange, rowCount, rows, shouldVirtualize, firstVisibleIndex]);
 
   const toggleGroupCollapsed = React.useCallback((groupId: string) => {
     setCollapsedGroups((previous) => {
@@ -306,12 +344,16 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
 
   const allChangePaths = React.useMemo(() => {
     const seen = new Set<string>();
-    visibleGroups.forEach((group) => group.entries.forEach((entry) => seen.add(entry.path)));
+    revertGroups.forEach((group) => stillChanged(group.entries).forEach((entry) => seen.add(entry.path)));
     return Array.from(seen);
-  }, [visibleGroups]);
+  }, [revertGroups]);
   const revertAllCount = allChangePaths.length;
+  const revertingOf = React.useCallback((group: ChangesGroupConfig) => (
+    group.reverting ?? { paths: revertingPaths, everything: isRevertingAll }
+  ), [isRevertingAll, revertingPaths]);
   const isPendingDirectoryReverting = pendingDirectoryRevert
-    ? isRevertingAll || pendingDirectoryRevert.paths.some((path) => revertingPaths.has(path))
+    ? revertingOf(pendingDirectoryRevert.group).everything
+      || pendingDirectoryRevert.paths.some((path) => revertingOf(pendingDirectoryRevert.group).paths.has(path))
     : false;
 
   const handleConfirmRevertAll = React.useCallback(async () => {
@@ -326,65 +368,38 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     if (!onRevertDirectory || !pendingDirectoryRevert || isPendingDirectoryReverting) {
       return;
     }
-    await onRevertDirectory(pendingDirectoryRevert.paths);
+    await onRevertDirectory(pendingDirectoryRevert.paths, pendingDirectoryRevert.group);
     setPendingDirectoryRevert(null);
   }, [isPendingDirectoryReverting, onRevertDirectory, pendingDirectoryRevert]);
 
   const renderHeader = React.useCallback(
     (group: ChangesGroupConfig, isFirst: boolean) => {
-      const collapsed = collapsedGroups.has(group.id);
-      const count = group.entries.length;
-      return (
-        <div
-          className={cn(
-            'sticky top-0 z-10 flex items-center gap-2 py-2',
-            alwaysTree && 'start-0 w-[100cqw]',
-            headerBackgroundClassName,
-            ROW_PADDING_CLASSNAME,
-            !isFirst && 'mt-1 border-t border-edge-muted'
-          )}
-        >
-          <ButtonTooltip sideOffset={8} label={group.actionAllLabel} className="shrink-0">
-            <button
-              type="button"
-              onClick={() => group.onActionAll(group.entries.map((entry) => entry.path))}
-              className={cn(
-                'flex shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]',
-                alwaysTree ? 'size-6' : 'size-5 typography-micro font-semibold',
-              )}
-              aria-label={group.actionAllLabel}
-            >
-              {alwaysTree ? <Icon name={group.actionSymbol === '+' ? 'add' : 'subtract'} className="size-3.5" /> : group.actionSymbol}
-            </button>
-          </ButtonTooltip>
-
-          <button
-            type="button"
-            onClick={() => toggleGroupCollapsed(group.id)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
-            aria-expanded={!collapsed}
-          >
-            <h3 className="truncate typography-ui-header font-semibold text-foreground">{group.title}</h3>
-            <span className="typography-meta text-muted-foreground">{count}</span>
-            <Icon
-              name="arrow-down-s"
-              className={cn(
-                'size-3.5 shrink-0 text-muted-foreground transition-transform',
-                collapsed && '-rotate-90 rtl:rotate-90'
-              )}
-            />
-          </button>
-        </div>
-      );
+      const changedPaths = stillChanged(group.entries).map((entry) => entry.path);
+      return <ChangesGroupHeader
+        title={group.title}
+        count={changedPaths.length}
+        actionSymbol={group.actionSymbol}
+        actionAllLabel={group.actionAllLabel}
+        collapsed={collapsedGroups.has(group.id)}
+        isFirst={isFirst}
+        alwaysTree={alwaysTree}
+        nestedInRepositories={nestedInRepositories}
+        headerBackgroundClassName={headerBackgroundClassName}
+        rowPaddingClassName={ROW_PADDING_CLASSNAME}
+        onActionAll={changedPaths.length > 0 ? () => group.onActionAll(changedPaths) : null}
+        onToggleCollapsed={() => toggleGroupCollapsed(group.id)}
+      />;
     },
-    [alwaysTree, collapsedGroups, headerBackgroundClassName, toggleGroupCollapsed]
+    [alwaysTree, collapsedGroups, headerBackgroundClassName, nestedInRepositories, toggleGroupCollapsed]
   );
 
   const renderDirectory = React.useCallback(
-    (group: ChangesGroupConfig, directory: ChangesTreeDirectoryNode, label: string, depth: number) => {
+    (group: ChangesGroupConfig, directory: ChangesTreeDirectoryNode<ChangedFile>, label: string, depth: number) => {
       const isExpanded = !collapsedDirectories.has(directoryKey(group.id, directory.path));
-      const directoryPaths = directory.files.map((file) => file.path);
-      const isDirectoryReverting = isRevertingAll || directoryPaths.some((path) => revertingPaths.has(path));
+      const directoryPaths = stillChanged(directory.files).map((file) => file.path);
+      const hasChanges = directoryPaths.length > 0;
+      const reverting = revertingOf(group);
+      const isDirectoryReverting = reverting.everything || directoryPaths.some((path) => reverting.paths.has(path));
       if (alwaysTree) {
         const canRevert = group.showRevertActions !== false && Boolean(onRevertDirectory);
         return (
@@ -392,10 +407,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             path={directory.path}
             label={label}
             depth={depth}
-            fileCount={directory.files.length}
+            fileCount={directoryPaths.length}
             expanded={isExpanded}
             onToggle={() => toggleDirectoryExpanded(group.id, directory.path)}
-            actions={{
+            actions={hasChanges ? {
               stageLabel: t(group.actionSymbol === '+' ? 'gitView.changes.stageDirectoryAria' : 'gitView.changes.unstageDirectoryAria', { path: directory.path }),
               stageTooltip: t(group.actionSymbol === '+' ? 'contextTooltips.git.stageFolder' : 'contextTooltips.git.unstageFolder'),
               stageIcon: group.actionSymbol === '+' ? 'add' : 'subtract',
@@ -403,10 +418,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               revert: canRevert ? {
                 label: t('gitView.changes.revertDirectoryAria', { path: directory.path }),
                 tooltip: t('gitView.changes.revertDirectoryTooltip'),
-                onRevert: () => setPendingDirectoryRevert({ path: directory.path, paths: directoryPaths, count: directoryPaths.length }),
+                onRevert: () => setPendingDirectoryRevert({ group, path: directory.path, paths: directoryPaths, count: directoryPaths.length }),
                 reverting: isDirectoryReverting,
               } : null,
-            }}
+            } : null}
           />
         );
       }
@@ -418,15 +433,15 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             ROW_PADDING_CLASSNAME,
           )}
           style={{ paddingInlineStart: `${depth * TREE_INDENT_PX}px` }}
-          {...(isMobile && group.showRevertActions !== false && onRevertDirectory && !isDirectoryReverting
-            ? longPressHandlers(() => setPendingDirectoryRevert({ path: directory.path, paths: directoryPaths, count: directoryPaths.length }))
+          {...(isMobile && hasChanges && group.showRevertActions !== false && onRevertDirectory && !isDirectoryReverting
+            ? longPressHandlers(() => setPendingDirectoryRevert({ group, path: directory.path, paths: directoryPaths, count: directoryPaths.length }))
             : null)}
         >
           <button
             type="button"
             onClick={() => toggleDirectoryExpanded(group.id, directory.path)}
             aria-expanded={isExpanded}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="oc-control-focus flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start outline-none"
             aria-label={
               isExpanded
                 ? t('gitView.changes.collapseDirectoryAria', { path: directory.path })
@@ -440,21 +455,22 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               {label}
             </span>
             {isExpanded ? null : (
-              <span className="shrink-0 typography-micro tabular-nums text-muted-foreground">{directory.files.length}</span>
+              <span className="shrink-0 typography-micro tabular-nums text-muted-foreground">{directoryPaths.length}</span>
             )}
           </button>
-          <span
+          {hasChanges ? <span
             className={cn(
               'flex shrink-0 items-center gap-2 transition-opacity',
-              !isDirectoryReverting && 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+              !isDirectoryReverting && 'md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100'
             )}
           >
             {group.showRevertActions !== false && onRevertDirectory ? (
               <button
                 type="button"
-                onClick={() => setPendingDirectoryRevert({ path: directory.path, paths: directoryPaths, count: directoryPaths.length })}
+                onClick={() => setPendingDirectoryRevert({ group, path: directory.path, paths: directoryPaths, count: directoryPaths.length })}
                 disabled={isDirectoryReverting}
-                className={isMobile ? 'sr-only' : 'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50'}
+                aria-busy={isDirectoryReverting}
+                className={isMobile ? 'sr-only' : cn(ROW_ACTION_CLASS, 'size-5')}
                 aria-label={t('gitView.changes.revertDirectoryAria', { path: directory.path })}
                 data-row-tooltip={t('gitView.changes.revertDirectoryTooltip')}
               >
@@ -467,8 +483,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             ) : null}
             <button
               type="button"
-              onClick={() => group.onActionAll(directory.files.map((file) => file.path))}
-              className="flex size-5 shrink-0 items-center justify-center rounded typography-micro font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
+              onClick={() => group.onActionAll(directoryPaths)}
+              className={cn(ROW_ACTION_CLASS, 'size-5 typography-micro font-semibold')}
               aria-label={t(
                 group.actionSymbol === '+' ? 'gitView.changes.stageDirectoryAria' : 'gitView.changes.unstageDirectoryAria',
                 { path: directory.path }
@@ -477,28 +493,34 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             >
               {group.actionSymbol}
             </button>
-          </span>
+          </span> : null}
         </div>
       );
     },
-    [alwaysTree, collapsedDirectories, isMobile, isRevertingAll, onRevertDirectory, revertingPaths, t, toggleDirectoryExpanded]
+    [alwaysTree, collapsedDirectories, isMobile, onRevertDirectory, revertingOf, t, toggleDirectoryExpanded]
   );
 
   const renderRow = React.useCallback(
-    (row: PanelRow, isFirstRow: boolean) => {
+    (row: PanelRow) => {
+      if (row.type === 'extra') {
+        return <div className={cn(ROW_PADDING_CLASSNAME, alwaysTree && 'sticky start-0 w-[100cqw]')}>{row.node}</div>;
+      }
       if (row.type === 'revert-all') {
         return (
           <div className={cn('flex justify-end py-2', ROW_PADDING_CLASSNAME, alwaysTree && 'sticky start-0 w-[100cqw]')}>
             <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.discardAll')}>
               <Button
-                variant="ghost"
+                variant="destructive"
                 size="sm"
                 onClick={() => setRevertAllOpen(true)}
                 disabled={isRevertingAll}
-                className="gap-1.5 text-[var(--status-error)] hover:bg-[var(--status-error)]/10 hover:text-[var(--status-error)]"
+                aria-busy={isRevertingAll}
+                className="max-w-full"
               >
-                <Icon name="arrow-go-back" className="size-3.5" />
-                {t('gitView.changes.revertAll')}
+                <Icon name={isRevertingAll ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5 shrink-0', isRevertingAll && 'animate-spin')} />
+                <span className="min-w-0 truncate">
+                  {revertIn ? t('gitView.repositories.revertAllIn', { name: revertIn.label }) : t('gitView.changes.revertAll')}
+                </span>
               </Button>
             </ButtonTooltip>
           </div>
@@ -509,7 +531,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       if (!group) return null;
 
       if (row.type === 'header') {
-        return renderHeader(group, isFirstRow);
+        return renderHeader(group, row.first);
       }
 
       if (row.type === 'directory') {
@@ -517,15 +539,19 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       }
 
       const file = row.file;
+      const reverting = revertingOf(group);
+      const isReverting = reverting.paths.has(file.path) || reverting.everything;
+      const review = group.review
+        ? { reviewed: group.review.isReviewed(file.path), onToggle: () => group.review?.onToggle(file.path) }
+        : undefined;
       if (alwaysTree) {
-        const isReverting = revertingPaths.has(file.path) || isRevertingAll;
         return (
           <ChangesTreeFileRow
             file={file}
             depth={row.depth}
             isSelected={selectedKey === `${group.id}:${file.path}`}
             onView={() => group.onViewDiff(file.path)}
-            actions={{
+            actions={file.keptDiff ? null : {
               stageLabel: group.getActionLabel(file.path),
               stageTooltip: t(group.actionSymbol === '+' ? 'contextTooltips.git.stageFile' : 'contextTooltips.git.unstageFile'),
               stageIcon: group.actionSymbol === '+' ? 'add' : 'subtract',
@@ -536,6 +562,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 onRevert: () => void requestRevertFile(group, file.path),
                 reverting: isReverting,
               } : null,
+              review,
             }}
           />
         );
@@ -546,20 +573,22 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           actionLabel={group.getActionLabel(file.path)}
           actionSymbol={group.actionSymbol}
           onAction={() => group.onActionFile(file.path)}
-          stats={diffStats?.[group.statsScope]?.[file.path]}
+          stats={(group.diffStats ?? diffStats)?.[group.statsScope]?.[file.path] ?? file}
           onViewDiff={() => group.onViewDiff(file.path)}
           onRevert={() => void requestRevertFile(group, file.path)}
-          isReverting={revertingPaths.has(file.path) || isRevertingAll}
+          isReverting={isReverting}
           rowPaddingClassName={ROW_PADDING_CLASSNAME}
           indentPx={row.depth * TREE_INDENT_PX}
           actionAtStart={!isTreeView}
           nameOnly={isTreeView}
-          showRevert={group.showRevertActions !== false}
+          showRevert={!file.keptDiff && group.showRevertActions !== false}
+          showAction={!file.keptDiff}
           isSelected={selectedKey === `${group.id}:${file.path}`}
+          review={file.keptDiff ? undefined : review}
         />
       );
     },
-    [alwaysTree, diffStats, isRevertingAll, isTreeView, renderDirectory, renderHeader, requestRevertFile, revertingPaths, selectedKey, t, visibleGroups]
+    [alwaysTree, diffStats, isRevertingAll, isTreeView, renderDirectory, renderHeader, requestRevertFile, revertIn, revertingOf, selectedKey, t, visibleGroups]
   );
 
   const renderIndentGuides = (row: PanelRow) => {
@@ -607,7 +636,12 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           )}
         >
           {shouldVirtualize ? (
-            <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: alwaysTree ? `max(100%, ${virtualTreeWidth}px)` : undefined }}>
+            <div
+              role="list"
+              aria-label={t('gitView.changes.changedFilesAria')}
+              {...focusedRowHandlers}
+              style={{ height: totalSize, position: 'relative', width: alwaysTree ? `max(100%, ${widestRow}px)` : undefined }}
+            >
               {virtualRows.map((item) => {
                 const row = rows[item.index];
                 if (!row) return null;
@@ -615,13 +649,13 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                   <div
                     key={row.key}
                     data-index={item.index}
-                    ref={measureVirtualRow}
+                    data-row-key={row.key}
+                    ref={measureRow}
                     style={{
                       position: 'absolute',
-                      top: 0,
+                      top: item.start,
                       insetInlineStart: 0,
                       width: '100%',
-                      transform: `translateY(${item.start}px)`,
                     }}
                     className={cn(
                       showDivider(item.index) &&
@@ -629,16 +663,18 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                     )}
                   >
                     {renderIndentGuides(row)}
-                    {renderRow(row, item.index === 0)}
+                    {renderRow(row)}
                   </div>
                 );
               })}
             </div>
           ) : (
-            <div role="list" aria-label={t('gitView.changes.changedFilesAria')} className={alwaysTree ? 'w-max min-w-full' : undefined}>
+            <div role="list" aria-label={t('gitView.changes.changedFilesAria')} {...focusedRowHandlers} className={alwaysTree ? 'w-max min-w-full' : undefined}>
               <ProgressiveRows minimum={alwaysTree ? firstRowsNeeded : Number.POSITIVE_INFINITY}>{(limit) => rows.slice(0, limit).map((row, index) => (
                 <div
                   key={row.key}
+                  data-index={index}
+                  data-row-key={row.key}
                   className={cn(
                     'relative',
                     showDivider(index) &&
@@ -646,7 +682,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                   )}
                 >
                   {renderIndentGuides(row)}
-                  {renderRow(row, index === 0)}
+                  {renderRow(row)}
                 </div>
               ))}</ProgressiveRows>
             </div>
@@ -669,22 +705,25 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           <DialogHeader>
             <DialogTitle>{t('gitView.changes.revertAllDialogTitle')}</DialogTitle>
             <DialogDescription>
-              {revertAllCount === 1
-                ? t('gitView.changes.revertAllDescriptionSingle', { count: revertAllCount })
-                : t('gitView.changes.revertAllDescriptionPlural', { count: revertAllCount })}
+              {revertIn
+                ? t(revertAllCount === 1 ? 'gitView.repositories.revertAllInDescriptionSingle' : 'gitView.repositories.revertAllInDescriptionPlural', { count: revertAllCount, name: revertIn.label })
+                : revertAllCount === 1
+                  ? t('gitView.changes.revertAllDescriptionSingle', { count: revertAllCount })
+                  : t('gitView.changes.revertAllDescriptionPlural', { count: revertAllCount })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setRevertAllOpen(false)} disabled={isRevertingAll}>
+            <Button variant="ghost" size="sm" onClick={() => setRevertAllOpen(false)} disabled={isRevertingAll}>
               {t('gitView.common.cancel')}
             </Button>
             <Button
-              variant="destructive"
+              variant="destructive-confirm"
               size="sm"
               onClick={() => void handleConfirmRevertAll()}
               disabled={isRevertingAll}
+              aria-busy={isRevertingAll}
             >
-              {isRevertingAll ? t('gitView.changes.reverting') : t('gitView.changes.revertAll')}
+              <ButtonFeedback state={isRevertingAll ? 'pending' : null}>{t('gitView.changes.revertAll')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -708,16 +747,17 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setPendingDirectoryRevert(null)} disabled={isPendingDirectoryReverting}>
+            <Button variant="ghost" size="sm" onClick={() => setPendingDirectoryRevert(null)} disabled={isPendingDirectoryReverting}>
               {t('gitView.common.cancel')}
             </Button>
             <Button
-              variant="destructive"
+              variant="destructive-confirm"
               size="sm"
               onClick={() => void handleConfirmRevertDirectory()}
               disabled={isPendingDirectoryReverting || !pendingDirectoryRevert}
+              aria-busy={isPendingDirectoryReverting}
             >
-              {isPendingDirectoryReverting ? t('gitView.changes.reverting') : t('gitView.changes.revertDirectory')}
+              <ButtonFeedback state={isPendingDirectoryReverting ? 'pending' : null}>{t('gitView.changes.revertDirectory')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

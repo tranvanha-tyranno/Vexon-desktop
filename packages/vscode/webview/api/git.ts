@@ -205,7 +205,8 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     return sendBridgeMessage<GitStatus>('api:git/status', { directory, mode: options?.mode });
   },
 
-  revertGitFile: async (directory: string, filePath: string, options?: { scope?: 'all' | 'working' }): Promise<void> => {
+  revertGitFile: async (directory: string, filePath: string, options?: { scope?: 'all' | 'working' | 'unstaged' }): Promise<void> => {
+    if (options?.scope === 'unstaged') throw new Error('Reverting only unstaged changes is not supported in VS Code');
     await sendBridgeMessage('api:git/revert', { directory, path: filePath, scope: options?.scope });
   },
 
@@ -279,26 +280,13 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     });
   },
 
-  getGitWorktreeBootstrapStatus: async (directory: string): Promise<GitWorktreeBootstrapStatus> => {
-    return requestWorktreeBootstrapStatus(directory);
-  },
-
-  previewGitWorktree: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
-    if (payload.changeRequestSource || payload.ensureRemoteUrl) return unsupportedNetworkOperation();
-    return sendBridgeMessage<GitWorktreeCreateResult>('api:git/worktrees/preview', {
-      directory,
-      method: 'POST',
-      ...(payload || {}),
-    });
-  },
-
   createGitWorktree: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
     if (payload.changeRequestSource || payload.ensureRemoteUrl) return unsupportedNetworkOperation();
     return sendBridgeMessageWithOptions<GitWorktreeCreateResult>('api:git/worktrees', {
       directory,
       method: 'POST',
       ...(payload || {}),
-    }, payload.createCommand ? { timeoutMs: 0 } : undefined);
+    }, { timeoutMs: 0 });
   },
 
   deleteGitWorktree: async (directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> => removeWorktreeThroughBridge(directory, payload),
@@ -397,20 +385,6 @@ export const createVSCodeGitAPI = (): GitAPI => ({
 
   getRemotes: async (directory: string): Promise<GitRemote[]> => readRepositoryRemotes(directory),
 
-  stash: async (
-    directory: string,
-    options?: { message?: string; includeUntracked?: boolean }
-  ): Promise<{ success: boolean }> => {
-    return sendBridgeMessage<{ success: boolean }>('api:git/stash', {
-      directory,
-      ...options,
-    });
-  },
-
-  stashPop: async (directory: string): Promise<{ success: boolean }> => {
-    return sendBridgeMessage<{ success: boolean }>('api:git/stash/pop', { directory });
-  },
-
   resolveRepositoryPrefix: async (directory: string): Promise<string> => {
     return sendBridgeMessage<string>('api:git/repository-prefix', { directory });
   },
@@ -429,28 +403,6 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     }>('api:git/validate-directory', { directory, worktreeRoot });
   },
 
-  canonicalizeWorktreeState: async (directory: string): Promise<{
-    worktreeRoot: string | null;
-    cwd: string | null;
-    branch: string | null;
-    headState: 'branch' | 'detached' | 'unborn';
-    worktreeStatus: 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-    legacy: boolean;
-    degraded: boolean;
-    attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-  }> => {
-    return sendBridgeMessage<{
-      worktreeRoot: string | null;
-      cwd: string | null;
-      branch: string | null;
-      headState: 'branch' | 'detached' | 'unborn';
-      worktreeStatus: 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-      legacy: boolean;
-      degraded: boolean;
-      attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-    }>('api:git/canonicalize-worktree-state', { directory });
-  },
-
   worktree: {
     list: async (directory: string): Promise<GitWorktreeInfo[]> => {
       return sendBridgeMessage<GitWorktreeInfo[]>('api:git/worktrees', { directory, method: 'GET' });
@@ -464,19 +416,13 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     bootstrapStatus: async (directory: string): Promise<GitWorktreeBootstrapStatus> => {
       return requestWorktreeBootstrapStatus(directory);
     },
-    preview: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
-      return sendBridgeMessage<GitWorktreeCreateResult>('api:git/worktrees/preview', {
-        directory,
-        method: 'POST',
-        ...(payload || {}),
-      });
-    },
     create: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
-      return sendBridgeMessage<GitWorktreeCreateResult>('api:git/worktrees', {
+      // The project's create command runs before the answer and may take minutes.
+      return sendBridgeMessageWithOptions<GitWorktreeCreateResult>('api:git/worktrees', {
         directory,
         method: 'POST',
         ...(payload || {}),
-      });
+      }, { timeoutMs: 0 });
     },
     remove: async (directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> => removeWorktreeThroughBridge(directory, payload),
     teardown: async (directory: string, payload: TeardownGitWorktreePayload): Promise<{ success: boolean }> => (

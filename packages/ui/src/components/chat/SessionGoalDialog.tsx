@@ -1,12 +1,12 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -14,6 +14,7 @@ import { useGoalCheckAvailable, useGoalObjectiveContent, useSessionGoal } from '
 import {
   formatGoalTokens,
   SESSION_GOAL_OBJECTIVE_CHAR_LIMIT,
+  type SessionGoalPayload,
 } from '@/lib/sessionGoalMetadata';
 import { sessionGoalStatusColor, sessionGoalStatusLabelKey } from '@/lib/sessionGoalPresentation';
 import { clearSessionGoal, setSessionGoal } from '@/lib/sessionGoalActions';
@@ -52,6 +53,29 @@ interface SessionGoalDialogBodyProps extends Omit<SessionGoalDialogProps, 'open'
 function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: SessionGoalDialogBodyProps) {
   const { t } = useI18n();
   const { goal } = useSessionGoal(sessionId, directory);
+  const title = goal ? t('chat.goal.dialog.titleManage') : t('chat.goal.dialog.titleCreate');
+  const body = <SessionGoalForm key={goal?.id} goal={goal} onOpenChange={onOpenChange} sessionId={sessionId} directory={directory} />;
+
+  if (mobile) {
+    return (
+      <MobileOverlayPanel open title={title} onClose={() => onOpenChange(false)}>
+        {body}
+      </MobileOverlayPanel>
+    );
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+      </DialogHeader>
+      {body}
+    </>
+  );
+}
+
+function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<SessionGoalDialogBodyProps, 'mobile'> & { goal: SessionGoalPayload | null }) {
+  const { t } = useI18n();
   const objectiveContent = useGoalObjectiveContent(sessionId, goal);
   const cannotCheck = !useGoalCheckAvailable(directory, true) && !goal;
 
@@ -60,23 +84,24 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: S
   ));
   const [budgetEnabled, setBudgetEnabled] = React.useState(() => Boolean(goal?.tokenBudget));
   const [tokenBudget, setTokenBudget] = React.useState<number>(() => goal?.tokenBudget ?? 200_000);
-  const [busy, setBusy] = React.useState(false);
+  const [pending, setPending] = React.useState<'save' | 'clear' | null>(null);
+  const busy = pending !== null;
 
   React.useEffect(() => {
     if (!goal?.objectiveFile || objectiveContent === null) return;
     setObjective((current) => (current === '' ? objectiveContent : current));
   }, [goal?.objectiveFile, objectiveContent]);
 
-  const run = React.useCallback(async (action: () => Promise<void>, closeAfter: boolean) => {
-    setBusy(true);
+  const run = React.useCallback(async (kind: 'save' | 'clear', action: () => Promise<void>) => {
+    setPending(kind);
     try {
       await action();
-      if (closeAfter) onOpenChange(false);
+      onOpenChange(false);
     } catch (error) {
       console.warn('[session-goal] action failed:', error);
       toast.error(t('chat.goal.toast.actionFailed'));
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }, [onOpenChange, t]);
 
@@ -89,19 +114,17 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: S
   const canSave = !isCompleted && !cannotCheck && trimmedObjective.length > 0 && (!goal || objectiveChanged || budgetChanged);
 
   const handleSave = () => run(
+    'save',
     () => setSessionGoal(sessionId, directory, { objective: trimmedObjective, tokenBudget: budgetValue }, goal),
-    true,
   );
 
-  const title = goal ? t('chat.goal.dialog.titleManage') : t('chat.goal.dialog.titleCreate');
-
-  const body = (
+  return (
         <div className="space-y-3">
           {goal && (
             <div className="space-y-1 p-2 rounded-lg" style={{ backgroundColor: 'var(--surface-elevated)' }}>
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full flex-shrink-0" style={{ backgroundColor: sessionGoalStatusColor[goal.status] }} aria-hidden="true" />
-                <span className="typography-ui-label text-foreground">{t(sessionGoalStatusLabelKey[goal.status] as never)}</span>
+                <span className="typography-ui-label text-foreground">{t(sessionGoalStatusLabelKey[goal.status])}</span>
                 <span className="typography-meta text-muted-foreground tabular-nums">
                   {goal.tokenBudget
                     ? t('chat.goal.usage.tokensWithBudget', {
@@ -138,7 +161,7 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: S
                     {objective.length}/{SESSION_GOAL_OBJECTIVE_CHAR_LIMIT}
                   </span>
                 </div>
-                <Textarea
+                <ProseTextarea
                   value={objective}
                   onChange={(event) => setObjective(event.target.value)}
                   placeholder={t('chat.goal.dialog.objectivePlaceholder')}
@@ -148,26 +171,14 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: S
               </div>
 
               <div className="flex items-center gap-8">
-                <div
-                  className="flex cursor-pointer items-center gap-2"
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={budgetEnabled}
-                  onClick={() => setBudgetEnabled((value) => !value)}
-                  onKeyDown={(event) => {
-                    if (event.key === ' ' || event.key === 'Enter') {
-                      event.preventDefault();
-                      setBudgetEnabled((value) => !value);
-                    }
-                  }}
-                >
+                <label className="flex cursor-pointer items-center gap-2">
                   <Checkbox
                     checked={budgetEnabled}
                     onChange={setBudgetEnabled}
                     ariaLabel={t('chat.goal.dialog.budgetLabel')}
                   />
                   <span className="typography-ui-label text-foreground">{t('chat.goal.dialog.budgetLabel')}</span>
-                </div>
+                </label>
                 {budgetEnabled && (
                   <NumberInput
                     value={tokenBudget}
@@ -187,8 +198,8 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: S
 
           <div className="flex items-center gap-2 pt-1">
             {goal && (
-              <Button variant="destructive" size="sm" disabled={busy} onClick={() => run(() => clearSessionGoal(sessionId, directory), true)}>
-                {t('chat.goal.action.clear')}
+              <Button variant="destructive" size="sm" disabled={busy} aria-busy={pending === 'clear'} onClick={() => run('clear', () => clearSessionGoal(sessionId, directory))}>
+                <ButtonFeedback state={pending === 'clear' ? 'pending' : null}>{t('chat.goal.action.clear')}</ButtonFeedback>
               </Button>
             )}
             <div className="flex flex-1 items-center justify-end gap-2">
@@ -196,29 +207,12 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory }: S
                 {t('chat.goal.action.cancel')}
               </Button>
               {!isCompleted && (
-                <Button size="sm" disabled={busy || !canSave} onClick={handleSave}>
-                  {goal ? t('chat.goal.action.save') : t('chat.goal.action.start')}
+                <Button size="sm" disabled={busy || !canSave} aria-busy={pending === 'save'} onClick={handleSave}>
+                  <ButtonFeedback state={pending === 'save' ? 'pending' : null}>{goal ? t('chat.goal.action.save') : t('chat.goal.action.start')}</ButtonFeedback>
                 </Button>
               )}
             </div>
           </div>
         </div>
-  );
-
-  if (mobile) {
-    return (
-      <MobileOverlayPanel open title={title} onClose={() => onOpenChange(false)}>
-        {body}
-      </MobileOverlayPanel>
-    );
-  }
-
-  return (
-    <>
-      <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-      </DialogHeader>
-      {body}
-    </>
   );
 }

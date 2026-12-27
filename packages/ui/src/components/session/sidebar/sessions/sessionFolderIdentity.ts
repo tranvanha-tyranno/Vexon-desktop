@@ -34,23 +34,42 @@ export const getWorkFolderOwnerKey = (directory: string): string => `${WORK_FOLD
 
 export const getGroupFolderOwnerKey = (
   projectId: string | null | undefined,
-  group: Pick<SessionGroup, 'isMain' | 'isArchivedBucket' | 'directory' | 'worktree' | 'space'>,
+  group: Pick<SessionGroup, 'isMain' | 'isArchivedBucket' | 'directory' | 'worktree' | 'space' | 'machine'>,
 ): string | null => {
   const directory = normalizePath(group.directory ?? null);
-  return !group.isMain && !group.isArchivedBucket && (group.worktree !== null || group.space) && directory
+  return !group.isMain && !group.isArchivedBucket && (group.worktree !== null || group.space || group.machine) && directory
     ? getWorkFolderOwnerKey(directory)
     : getSessionFolderOwnerKey(projectId, group.directory);
 };
+
+const isMachineCheckoutOwner = (owner: DirectoryOwner): boolean => (
+  owner.kind === 'node' && (!owner.checkoutDirectory || owner.scopeDirectory === owner.checkoutDirectory)
+);
 
 export const resolveSessionFolderOwnerKey = (
   session: Session,
   owner: DirectoryOwner | undefined,
   isRunLane: boolean,
 ): string | null => (
-  owner && owner.kind !== 'project' && !isRunLane
+  owner && owner.kind !== 'project' && !isRunLane && !isMachineCheckoutOwner(owner)
     ? getWorkFolderOwnerKey(owner.scopeDirectory)
     : getAuthoritativeSessionFolderOwnerKey(session, owner)
 );
+
+export const createFolderOwnerKeys = (
+  ownerById: ReadonlyMap<string, DirectoryOwner>,
+  runKeyBySessionId: ReadonlyMap<string, string>,
+): ((session: Session) => string | null) => {
+  const known = new Map<Session, string | null>();
+  return (session) => {
+    let ownerKey = known.get(session);
+    if (ownerKey === undefined) {
+      ownerKey = resolveSessionFolderOwnerKey(session, ownerById.get(session.id), runKeyBySessionId.has(session.id));
+      known.set(session, ownerKey);
+    }
+    return ownerKey;
+  };
+};
 
 export const getWorkFolderScope = (ownerKey: string | null | undefined): string | null => (
   ownerKey?.startsWith(WORK_FOLDER_OWNER_PREFIX) ? ownerKey.slice(WORK_FOLDER_OWNER_PREFIX.length) : null

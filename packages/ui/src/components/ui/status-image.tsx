@@ -5,44 +5,43 @@ import { Button } from '@/components/ui/button';
 import { ContentLoadingState, ContentState } from '@/components/ui/content-state';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
+import { useBlobImageUrl } from '@/hooks/useBlobImageUrl';
 import { cn } from '@/lib/utils';
 
 type ImageStatus = 'loading' | 'ready' | 'failed';
 
 export const StatusImage: React.FC<{
   src: string;
+  blob?: Blob;
   alt: string;
   variant: 'thumbnail' | 'large';
   className?: string;
-  style?: React.CSSProperties;
   imgClassName?: string;
   imgStyle?: React.CSSProperties;
   lazy?: boolean;
-  onLoad?: (image: HTMLImageElement) => void;
-}> = ({ src, alt, variant, className, style, imgClassName, imgStyle, lazy, onLoad }) => {
+}> = ({ src, blob, alt, variant, className, imgClassName, imgStyle, lazy }) => {
   const { t } = useI18n();
   const [attempt, setAttempt] = React.useState(0);
   const [settled, setSettled] = React.useState<{ key: string; status: ImageStatus } | null>(null);
-  const key = `${src}:${attempt}`;
+  const blobUrl = useBlobImageUrl(blob);
+  const imageUrl = blob ? blobUrl : src;
+  const key = `${imageUrl ?? src}:${attempt}`;
   const status: ImageStatus = settled?.key === key ? settled.status : 'loading';
   const blink = useWaitingBlink(variant === 'thumbnail' && status === 'loading');
 
   const retry = () => setAttempt((value) => value + 1);
 
   return (
-    <div className={cn('relative', className)} style={style}>
-      {status !== 'failed' ? (
+    <div className={cn('relative', className)}>
+      {status !== 'failed' && imageUrl ? (
         <img
           key={key}
-          src={src}
+          src={imageUrl}
           alt={alt}
           loading={lazy ? 'lazy' : undefined}
           className={cn(imgClassName, status === 'loading' && 'invisible')}
           style={imgStyle}
-          onLoad={(event) => {
-            setSettled({ key, status: 'ready' });
-            onLoad?.(event.currentTarget);
-          }}
+          onLoad={() => setSettled({ key, status: 'ready' })}
           onError={() => setSettled({ key, status: 'failed' })}
         />
       ) : null}
@@ -68,7 +67,7 @@ export const StatusImage: React.FC<{
           title={t('common.image.loadFailed')}
           actions={(
             <Button type="button" variant="outline" size="sm" onClick={retry}>
-              <Icon name="refresh" className="me-2 size-4" />
+              <Icon name="refresh" className="size-4" />
               {t('common.image.retry')}
             </Button>
           )}

@@ -7,8 +7,11 @@ export interface NotificationPayload {
   tag?: string;
   kind?: string;
   sessionId?: string;
+  messageId?: string;
   directory?: string;
   itemUrl?: string;
+  workflowRunId?: string;
+  guestId?: string;
   runtimeKey?: string;
   requireHidden?: boolean;
   showWhenFocused?: boolean;
@@ -17,8 +20,11 @@ export interface NotificationPayload {
 export type OpenchamberNotification = {
   kind?: string
   sessionId?: string
+  messageId?: string
   directory?: string
   itemUrl?: string
+  workflowRunId?: string
+  guestId?: string
   title?: string
   body?: string
   tag?: string
@@ -35,8 +41,11 @@ export const openchamberNotificationSchema = z.object({
     .object({
       kind: z.string(),
       sessionId: z.string(),
+      messageId: z.string(),
       directory: z.string(),
       itemUrl: z.string(),
+      workflowRunId: z.string(),
+      guestId: z.string(),
       title: z.string(),
       body: z.string(),
       tag: z.string(),
@@ -55,8 +64,11 @@ export const notificationPropertiesSchema = z.object({
   tag: z.string().optional(),
   kind: z.string().optional(),
   sessionId: z.string().optional(),
+  messageId: z.string().optional(),
   directory: z.string().optional(),
   itemUrl: z.string().optional(),
+  workflowRunId: z.string().optional(),
+  guestId: z.string().optional(),
   requireHidden: z.boolean().optional(),
   showWhenFocused: z.boolean().optional(),
   toastOnly: z.boolean().optional(),

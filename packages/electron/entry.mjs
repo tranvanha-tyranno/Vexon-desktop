@@ -17,9 +17,11 @@ import {
   createEarlyWindow,
   deferAppEventsUntilMainLoads,
   isDev,
+  reclaimQuitSignals,
   recordEarlyStartupMark,
   shellEnvironmentProbeDelaysWindow,
   shouldStartInBackground,
+  startLinuxWindowBlur,
   startShellEnvironmentProbe,
 } from './early-startup.mjs';
 
@@ -45,6 +47,7 @@ app.setPath('userData', path.join(app.getPath('appData'), isDev ? 'Vexon Dev' : 
 const userDataOverride = String(process.env.OPENCHAMBER_DESKTOP_USER_DATA_DIR || '').trim();
 if (userDataOverride) {
   app.setPath('userData', userDataOverride);
+  app.setAppLogsPath(path.join(userDataOverride, 'logs'));
 }
 enableMainProcessCompileCache({ packaged: app.isPackaged, userDataDir: app.getPath('userData') });
 app.setAppUserModelId(APP_USER_MODEL_ID);
@@ -100,6 +103,7 @@ app.on('child-process-gone', (_event, details) => {
 });
 
 deferAppEventsUntilMainLoads();
+await startLinuxWindowBlur();
 
 app.whenReady().then(async () => {
   recordEarlyStartupMark('electron.app.ready');
@@ -128,6 +132,7 @@ app.whenReady().then(async () => {
     }
   }
   configureDevDataDir(process.env, app.isPackaged);
+  await reclaimQuitSignals();
   return import('./main.mjs');
 }).catch((error) => {
   console.error('[electron] startup failed before the main module loaded:', error);

@@ -1,4 +1,4 @@
-import { isPlainObject } from '../shared/guards.js';
+import { hasExactKeys, isPlainObject } from '../shared/guards.js';
 import { isGitString as isString, gitCredentialErrorFields, hasGitCredentialErrorCode, credentialDependency } from './input-guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { isExtensionProviderId, isProviderId, isProviderUserId } from '../source-control/provider-id.js';
 import { descriptorAllowsLoopbackHttp, isLoopbackHost } from './loopback-http.js';
+import { isPrivateNetworkHost } from '../source-control/private-network-host.js';
 import type { BigIntStats, Stats } from 'node:fs';
 import type { ProviderDescriptor } from '../source-control/provider-contract.js';
 import type { ManagedSshCredentialRecord } from './ssh-credential-storage.js';
@@ -224,9 +225,9 @@ const runFile: CredentialFileExecutor = (file: string, args: string[], { input =
   child.stdin.end(input);
 });
 
-const fileIdentity = (stats: Stats | BigIntStats) => `${stats.dev}:${stats.ino}`;
+export const fileIdentity = (stats: Stats | BigIntStats) => `${stats.dev}:${stats.ino}`;
 const sourceIdentity = (stats: BigIntStats) => `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
-const removeOwnedFile = async (filePath: string, identity: string | null | undefined, fsImpl: typeof fs) => {
+export const removeOwnedFile = async (filePath: string, identity: string | null | undefined, fsImpl: typeof fs) => {
   try {
     if (fileIdentity(await fsImpl.stat(filePath)) !== identity) return false;
     await fsImpl.rm(filePath, { force: true });
@@ -405,7 +406,7 @@ const verifiedSshKey = async ({ record, realpath, execute, fsImpl, snapshotRoot,
   passphrases: SshPassphrases | undefined;
 }) => {
   if (!isPlainObject(record)
-    || !hasExactRecord(record, ['id', 'privateKeyPath', 'fingerprint',
+    || !hasExactKeys(record, ['id', 'privateKeyPath', 'fingerprint',
       ...(Object.hasOwn(record, 'passphraseCredentialId') ? ['passphraseCredentialId'] : [])])
     || record.id !== operationId.keyId) throw new Error('Managed SSH key is unavailable');
   const storedFingerprint = requiredString(record.fingerprint, 'SSH fingerprint');
@@ -432,11 +433,6 @@ const verifiedSshKey = async ({ record, realpath, execute, fsImpl, snapshotRoot,
   return key;
 };
 
-const hasExactRecord = <Value extends object>(value: Value, keys: string[]) => {
-  const actual = Object.keys(value);
-  return actual.length === keys.length && actual.every((key) => keys.includes(key));
-};
-
 export async function inspectManagedSshCredential(record: ManagedSshCredentialRecord, { snapshotRoot, fsImpl = fs, executeFile = runFile, deadline = Date.now() + 10_000, passphrases }: SshInspectionOptions = {}) {
   let key;
   try {
@@ -452,11 +448,16 @@ export async function inspectManagedSshCredential(record: ManagedSshCredentialRe
   return { status: 'ready' };
 }
 
+const takesPrivateHttp = (descriptor: ProviderDescriptor | null | undefined, origin: URL) => {
+  if (!descriptor || !isPrivateNetworkHost(origin.hostname)) return false;
+  try { return descriptor.instance.normalize(origin.origin) === origin.origin; } catch { return false; }
+};
+
 export const endpointIsInstanceOrigin = (descriptor: ProviderDescriptor | null | undefined, origin: URL, endpoint: ReturnType<typeof normalizeGitCredentialEndpoint>) => {
   const https = origin.protocol === 'https:' && endpoint.protocol === 'https';
-  const loopbackHttp = origin.protocol === 'http:' && endpoint.protocol === 'http'
-    && isLoopbackHost(origin.hostname) && descriptorAllowsLoopbackHttp(descriptor);
-  return (https || loopbackHttp) && origin.hostname.toLowerCase() === endpoint.host
+  const plainHttp = origin.protocol === 'http:' && endpoint.protocol === 'http'
+    && ((isLoopbackHost(origin.hostname) && descriptorAllowsLoopbackHttp(descriptor)) || takesPrivateHttp(descriptor, origin));
+  return (https || plainHttp) && origin.hostname.toLowerCase() === endpoint.host
     && Number(origin.port || (https ? 443 : 80)) === endpoint.port;
 };
 
@@ -539,9 +540,8 @@ export function createGitCredentialResolver({
       const providerUserId = account?.providerUserId;
       if (storedId !== resolvedCredentialId
         || account?.status !== 'valid'
-        || (credentialRevision !== undefined && storedRevision !== credentialRevision)
-        || (reference.version === 2 && reference.providerUserId !== undefined
-          && reference.providerUserId !== providerUserId)
+        || storedRevision !== credentialRevision
+        || reference.providerUserId !== providerUserId
         || !isString(providerUserId) || !providerUserId.startsWith(`${reference.instance}#`)
         || !isString(password) || !password || /[\r\n\0]/.test(password)) {
         throw new Error('Managed provider account is unavailable');

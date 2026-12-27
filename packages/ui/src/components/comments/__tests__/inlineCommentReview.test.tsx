@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import { buildAttachmentCitationText } from '@/components/chat/attachmentCitations';
+import { toast } from '@/components/ui';
 import { I18nProvider } from '@/lib/i18n';
+import { useInputStore } from '@/sync/input-store';
 import { InlineCommentInput, type InlineCommentInputProps } from '../InlineCommentInput';
 
 describe('the comment field outside and inside a change request review', () => {
@@ -93,6 +96,28 @@ describe('the comment field outside and inside a change request review', () => {
         expect(add).toHaveBeenCalledTimes(1);
     });
 
+    test('an edit whose picture fails to attach keeps its form and saves once the picture lands', async () => {
+        const attach = useInputStore.getState().addAttachedFile;
+        const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        let lands = false;
+        useInputStore.setState({ addAttachedFile: async () => lands });
+        const onSave = mock((_text: string) => undefined);
+        const text = `see ${buildAttachmentCitationText(['image-1.png'])}`;
+        try {
+            await mount({ onSave, isEditing: true, initialText: text, initialImages: new Map([['image-1.png', new File(['x'], 'image-1.png')]]) });
+            const pressAttach = () => act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Attach"]')?.click(); });
+            await pressAttach();
+            expect(onSave).not.toHaveBeenCalled();
+            expect(error).toHaveBeenCalledTimes(1);
+            lands = true;
+            await pressAttach();
+            expect(onSave).toHaveBeenCalledTimes(1);
+        } finally {
+            error.mockRestore();
+            useInputStore.setState({ addAttachedFile: attach });
+        }
+    });
+
     test('a suggestion starts from the selected lines', async () => {
         await mount({ review: { add: async () => true, suggestionCode: () => 'const a = 1;' } });
 
@@ -101,10 +126,16 @@ describe('the comment field outside and inside a change request review', () => {
         expect(document.querySelector('textarea')?.value).toContain('```suggestion\nconst a = 1;\n```');
     });
 
-    test('a floating preview field keeps its round button and no footer', async () => {
-        await mount({ floating: true, fileLabel: 'a.md', review: undefined });
+    test('a floating preview field with text offers Cancel and Comment without a footer', async () => {
+        const onCancel = mock(() => undefined);
+        await mount({ floating: true, fileLabel: 'a.md', review: undefined, onCancel });
 
-        expect(buttons()).toEqual(['Comment']);
+        expect(buttons()).toEqual(['Cancel', 'Comment']);
         expect(footer()).not.toContain('a.md');
+
+        const cancel = document.querySelector<HTMLButtonElement>('button[aria-label="Cancel"]:not([aria-hidden="true"])');
+        expect(cancel?.disabled).toBe(false);
+        await act(async () => { cancel?.click(); });
+        expect(onCancel).toHaveBeenCalledTimes(1);
     });
 });

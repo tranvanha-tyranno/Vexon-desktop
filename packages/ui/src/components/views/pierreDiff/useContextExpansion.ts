@@ -5,6 +5,7 @@ import { resolveContextExpansionRequest } from './contextExpansion';
 import type { ContextExpansionRequest, DiffAnnotation } from './types';
 
 interface ContextExpansionInput {
+  suspended?: boolean;
   diffContainerRef: RefObject<HTMLDivElement | null>;
   diffInstanceRef: RefObject<PierreFileDiff<DiffAnnotation> | null>;
   requestTrailingExpansionRef: RefObject<() => void>;
@@ -13,9 +14,14 @@ interface ContextExpansionInput {
   expandLoading: boolean;
   onExpandContextRequest: ((request: ContextExpansionRequest) => void) | undefined;
   pendingContextExpansion: ContextExpansionRequest | null;
+  unfinishedLine: number | null;
+  unfinishedSide: 'additions' | 'deletions';
+  original: string;
+  modified: string;
 }
 
 export const useContextExpansion = ({
+  suspended,
   diffContainerRef,
   diffInstanceRef,
   requestTrailingExpansionRef,
@@ -24,6 +30,10 @@ export const useContextExpansion = ({
   expandLoading,
   onExpandContextRequest,
   pendingContextExpansion,
+  unfinishedLine,
+  unfinishedSide,
+  original,
+  modified,
 }: ContextExpansionInput): void => {
   useEffect(() => {
     requestTrailingExpansionRef.current = () => {
@@ -34,14 +44,14 @@ export const useContextExpansion = ({
 
   useEffect(() => {
     const container = diffContainerRef.current;
-    if (!container) return;
+    if (!container || suspended) return;
     return waitForDiffReady(container, () => {
       const host = container.querySelector('diffs-container');
       if (!(host instanceof HTMLElement)) return;
       host.toggleAttribute('data-oc-expand-on-demand', expandOnDemand);
       host.toggleAttribute('data-oc-expand-loading', expandLoading);
     });
-  }, [diffContainerRef, expandLoading, expandOnDemand, fileDiff]);
+  }, [diffContainerRef, expandLoading, expandOnDemand, fileDiff, suspended]);
 
   useEffect(() => {
     const container = diffContainerRef.current;
@@ -62,7 +72,7 @@ export const useContextExpansion = ({
 
   const appliedContextExpansionRef = useRef<ContextExpansionRequest | null>(null);
   useEffect(() => {
-    if (!pendingContextExpansion || !fileDiff || fileDiff.isPartial) return;
+    if (suspended || !pendingContextExpansion || !fileDiff || fileDiff.isPartial) return;
     if (appliedContextExpansionRef.current === pendingContextExpansion) return;
     const container = diffContainerRef.current;
     if (!container) return;
@@ -83,5 +93,14 @@ export const useContextExpansion = ({
       if (hunkIndex < 0) return;
       instance.expandHunk(hunkIndex, pendingContextExpansion.direction);
     });
-  }, [diffContainerRef, diffInstanceRef, fileDiff, pendingContextExpansion]);
+  }, [diffContainerRef, diffInstanceRef, fileDiff, pendingContextExpansion, suspended]);
+
+  useEffect(() => {
+    const container = diffContainerRef.current;
+    if (!container || suspended || unfinishedLine === null || fileDiff?.isPartial) return;
+    return waitForDiffReady(container, () => {
+      const instance = diffInstanceRef.current;
+      if (!fileDiff || instance?.fileDiff === fileDiff) instance?.revealLine(unfinishedLine, unfinishedSide);
+    });
+  }, [diffContainerRef, diffInstanceRef, fileDiff, modified, original, suspended, unfinishedLine, unfinishedSide]);
 };

@@ -41,6 +41,16 @@ describe('createArchiveStore', () => {
     await expect(store.entry('ses_4')).resolves.toBeUndefined();
   });
 
+  it('rejects an incomplete inventory overlay and reads the saved restore on retry', async () => {
+    const dataDir = makeDataDir();
+    writeFile(dataDir, { ses_restored: null });
+    vi.spyOn(fs.promises, 'readFile').mockRejectedValueOnce(new Error('archive is temporarily unreadable'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createArchiveStore({ dataDir });
+    await expect(store.getAll({ requireComplete: true })).rejects.toThrow('Could not read the legacy session archive overlay');
+    await expect(store.getAll({ requireComplete: true })).resolves.toEqual({ ses_restored: null });
+  });
+
   it('drops entries that are not positive timestamps', async () => {
     const dataDir = makeDataDir();
     writeFile(dataDir, { ses_ok: 5, ses_zero: 0, ses_text: 'yesterday', ses_float: 1.5 });
@@ -81,5 +91,18 @@ describe('createArchiveStore', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(store.forget(['ses_1'])).resolves.toEqual({ failedIds: ['ses_1'] });
     await expect(store.entry('ses_1')).resolves.toBe(7);
+  });
+
+  it('reports every session as not forgotten while the file cannot be read, and forgets on retry', async () => {
+    const dataDir = makeDataDir();
+    writeFile(dataDir, { ses_1: 7, ses_2: 7 });
+    vi.spyOn(fs.promises, 'readFile').mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createArchiveStore({ dataDir });
+
+    await expect(store.forget(['ses_1', 'ses_9'])).resolves.toEqual({ failedIds: ['ses_1', 'ses_9'] });
+    expect(JSON.parse(readFile(dataDir))).toEqual({ ses_1: 7, ses_2: 7 });
+    await expect(store.forget(['ses_1', 'ses_9'])).resolves.toEqual({ failedIds: [] });
+    expect(JSON.parse(readFile(dataDir))).toEqual({ ses_2: 7 });
   });
 });

@@ -96,4 +96,16 @@ export const linearPanelI18n = {
     "tracker.priority.medium": "Trung bình",
     "tracker.priority.low": "Thấp",
   },
+  it: {
+    'tracker.priority.urgent': 'Urgente',
+    'tracker.priority.high': 'Alta',
+    'tracker.priority.medium': 'Media',
+    'tracker.priority.low': 'Bassa',
+  },
+  gl: {
+    "tracker.priority.urgent": "Urxente",
+    "tracker.priority.high": "Alta",
+    "tracker.priority.medium": "Media",
+    "tracker.priority.low": "Baixa",
+  },
 } as const;

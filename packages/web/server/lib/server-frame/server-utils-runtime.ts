@@ -1,14 +1,14 @@
 import { registerOpenCodeProxy } from '../opencode/proxy.js';
 import type { OpenCodeProxyDependencies } from '../opencode/proxy.js';
+import { holdSessionLocationDuringMove } from '../openchamber-sessions/session-location-gate.js';
 import { pathLooksUserConfigured, mergePathValues } from '../opencode/path-utils.js';
 import type { Application } from '../shared/http-contracts.js';
-import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import { isString } from '../shared/object-guards.js';
 
 interface ServerUtilsDependencies extends Pick<OpenCodeProxyDependencies,
-  'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl' | 'ensureOpenCodeApiPrefix'
-  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionMetadata'
-  | 'openCodeTrust' | 'mcpOAuthSignIn' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'> {
+  'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl'
+  | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionState' | 'machineAwareHostLimit'
+  | 'openCodeTrust' | 'mcpOAuthSignIn' | 'registerAccountActivation' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'> {
   fs: NonNullable<OpenCodeProxyDependencies['fs']> & Pick<typeof import('node:fs'), 'existsSync'>;
   os: Pick<typeof import('node:os'), 'homedir'>;
   path: Pick<typeof import('node:path'), 'join' | 'delimiter'>;
@@ -29,12 +29,6 @@ interface ServerUtilsDependencies extends Pick<OpenCodeProxyDependencies,
   readWorktreeBootstrapStatus: NonNullable<OpenCodeProxyDependencies['readWorktreeBootstrapStatus']>;
 }
 
-const hasPayloadField = (value: JsonValue): value is { payload?: JsonValue } =>
-  value !== null && typeof value === 'object';
-
-const isObjectPayload = (value: JsonValue | undefined): value is JsonValue[] | JsonObject =>
-  value !== null && typeof value === 'object';
-
 const isCallback = <Result>(value: (() => Result) | null): value is () => Result =>
   typeof value === 'function';
 
@@ -49,7 +43,6 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     getRuntime,
     getOpenCodeAuthHeaders,
     buildOpenCodeUrl,
-    ensureOpenCodeApiPrefix,
     getUpstreamStallTimeoutMs,
     getUiNotificationClients,
     getOpenCodePort,
@@ -62,11 +55,13 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     getArchivedSessions = null,
     getUnreadBaseline = null,
     getMergeSpaceSessionList = null,
+    machineAwareHostLimit,
     getSpaceEventHub = null,
     hiddenSessions = null,
-    getStoredSessionMetadata = null,
+    getStoredSessionState = null,
     openCodeTrust = null,
     mcpOAuthSignIn = null,
+    registerAccountActivation = null,
     readWorktreeBootstrapStatus,
     chatsRoot = null,
     getSessionDirectoryCanonicalizer = null,
@@ -192,39 +187,6 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     return mergePathValues(basePath, buildWindowsManagedToolchainPath(), path.delimiter);
   };
 
-  const parseSseDataPayload = (block: string | null | undefined) => {
-    if (!block || !isString(block)) {
-      return null;
-    }
-    const dataLines = block
-      .split('\n')
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).replace(/^\s/, ''));
-
-    if (dataLines.length === 0) {
-      return null;
-    }
-
-    const payloadText = dataLines.join('\n').trim();
-    if (!payloadText) {
-      return null;
-    }
-
-    try {
-      const parsed: JsonValue = JSON.parse(payloadText);
-      if (
-        parsed &&
-        hasPayloadField(parsed) &&
-        isObjectPayload(parsed.payload)
-      ) {
-        return parsed.payload;
-      }
-      return parsed;
-    } catch {
-      return null;
-    }
-  };
-
   const setupProxy = (app: Application) => {
     const proxyDependencies = {
       fs,
@@ -235,21 +197,23 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
       getRuntime,
       getOpenCodeAuthHeaders,
       buildOpenCodeUrl,
-      ensureOpenCodeApiPrefix,
       getSseUpstreamStallTimeoutMs: getUpstreamStallTimeoutMs,
       getUiNotificationClients,
       getArchivedSessions,
       getUnreadBaseline,
-      getStoredSessionMetadata,
+      getStoredSessionState,
       mergeSpaceSessionList: isCallback(getMergeSpaceSessionList) ? getMergeSpaceSessionList() : null,
+      ...(machineAwareHostLimit && { machineAwareHostLimit }),
       spaceEventHub: isCallback(getSpaceEventHub) ? getSpaceEventHub() : null,
       hiddenSessions,
       openCodeTrust,
       mcpOAuthSignIn,
+      registerAccountActivation,
       readWorktreeBootstrapStatus,
       chatsRoot,
       getSessionDirectoryCanonicalizer,
     };
+    app.use('/api', holdSessionLocationDuringMove);
     registerOpenCodeProxy(app, proxyDependencies);
   };
 
@@ -258,7 +222,6 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     waitForOpenCodePort,
     buildAugmentedPath,
     buildManagedOpenCodePath,
-    parseSseDataPayload,
     setupProxy,
   };
 };

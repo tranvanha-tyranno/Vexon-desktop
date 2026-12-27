@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -10,7 +11,8 @@ import {
   buildResult,
   toUsageWindow,
   toNumber,
-  toTimestamp
+  toTimestamp,
+  requestFailureMessage,
 } from '../utils/index.js';
 
 interface ClineFields {
@@ -54,7 +56,7 @@ const getApiKey = (auth: LegacyAuthFile) => {
 
 export const isConfigured = (auth: LegacyAuthFile) => Boolean(getApiKey(auth));
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: ClineDependencies = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: ClineDependencies = {}) => {
   const apiKey = getApiKey(await readAuth());
 
   if (!apiKey) {
@@ -129,20 +131,12 @@ export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl
       usage: { windows }
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId,
       providerName,
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed')
+      error: requestFailureMessage(error, timeoutSignal)
     });
   }
 };

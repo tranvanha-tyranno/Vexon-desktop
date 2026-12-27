@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { choiceForFocus, folderOfRepository, repositoryLabel, resolveBoardRepository, resolveBoardTab, resolvePullLinkTarget, shouldRememberAll } from './boardRepository';
+import { choiceForFocus, folderOfRepository, resolveBoardRepository, resolveBoardTab, resolvePullLinkTarget, shouldRememberAll } from './boardRepository';
 import { repositoryUrlOfItemLink } from './openTrackerItem';
 import { githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { createRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
@@ -71,14 +71,6 @@ describe('resolveBoardRepository', () => {
     expect(resolveBoardRepository(ROOT, false, REPOS, { path: '/work/api', all: false }, true).directory).toBe('/work/api');
     expect(resolveBoardRepository(ROOT, false, REPOS, { path: null, all: false }, true).directory).toBe('/work/app');
     expect(resolveBoardRepository(ROOT, false, REPOS, { path: '/work/gone', all: false }, true).directory).toBe('/work/app');
-  });
-});
-
-describe('repositoryLabel', () => {
-  test('names a repository by its path below the root, the root by its folder name', () => {
-    expect(repositoryLabel('/work/team/app', ROOT)).toBe('team/app');
-    expect(repositoryLabel(ROOT, ROOT)).toBe('work');
-    expect(repositoryLabel('/elsewhere/app', ROOT)).toBe('/elsewhere/app');
   });
 });
 
@@ -198,7 +190,7 @@ describe('repositoryUrlOfItemLink', () => {
 
 describe('resolveBoardTab', () => {
   const tab = (overrides: Partial<Parameters<typeof resolveBoardTab>[0]>) => resolveBoardTab({
-    chosen: 'repository', hasRepository: false, repositoryStatus: 'ready', trackers: { connected: [], pending: false }, ...overrides,
+    chosen: 'repository', hasRepository: false, opensLink: false, repositoryStatus: 'ready', trackers: { connected: [], pending: false }, ...overrides,
   });
   const linear = { connected: ['linear'], pending: false };
 
@@ -213,6 +205,13 @@ describe('resolveBoardTab', () => {
     expect(tab({ chosen: 'tracker:linear', trackers: linear })).toBe('tracker:linear');
     expect(tab({ chosen: 'tracker:linear', hasRepository: true })).toBe('repository');
     expect(tab({ chosen: 'tracker:jira', trackers: linear })).toBe('tracker:linear');
+  });
+
+  test('shows the repository tab for an opened link when the project has no repository of its own', () => {
+    expect(tab({ opensLink: true })).toBe('repository');
+    expect(tab({ opensLink: true, trackers: linear })).toBe('repository');
+    expect(tab({ opensLink: true, chosen: 'tracker:linear', trackers: linear })).toBe('tracker:linear');
+    expect(tab({ opensLink: true, repositoryStatus: 'pending' })).toBeNull();
   });
 
   test('waits for a chosen tracker whose status is still out instead of flashing the repository', () => {

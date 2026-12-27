@@ -1,7 +1,7 @@
 import { opencodeClient } from '@/lib/opencode/client';
 import { findMessagePageItem } from '@/lib/opencode/messagePaging';
 import type { FilePart, Part } from '@/lib/opencode/model';
-import { flattenAssistantTextParts, flattenUserTextParts } from '@/lib/messages/messageText';
+import { flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { getGitStatus } from '@/lib/gitApi';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { structuredErrorText } from '@/lib/opencode/projection';
@@ -9,7 +9,7 @@ import { structuredErrorText } from '@/lib/opencode/projection';
 export type LanePrompt = {
   messageId: string;
   text: string;
-  files: Array<{ mime: string; filename?: string; url: string }>;
+  files: Array<Pick<FilePart, 'mime' | 'filename' | 'url' | 'inlineImage'>>;
 };
 
 export type LaneDiffStat = {
@@ -25,8 +25,8 @@ export async function loadLaneFirstPrompt(sessionId: string, directory: string):
   if (!first) return null;
   return {
     messageId: first.info.id,
-    text: flattenUserTextParts(first.parts),
-    files: first.parts.filter(isFilePart).map((part) => ({ mime: part.mime, filename: part.filename, url: part.url })),
+    text: flattenAssistantTextParts(first.parts),
+    files: first.parts.filter(isFilePart).map(({ mime, filename, url, inlineImage }) => ({ mime, filename, url, inlineImage })),
   };
 }
 

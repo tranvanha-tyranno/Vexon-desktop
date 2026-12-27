@@ -27,6 +27,7 @@ export const MobileSwipeActionsRow: React.FC<{
   dataActiveSession?: boolean;
   sessionId?: string;
   contentClassName?: string;
+  sessionActivity?: 'busy' | 'waiting' | 'failed' | 'idle';
   children: React.ReactNode;
 }> = ({
   actionsWidth,
@@ -36,6 +37,7 @@ export const MobileSwipeActionsRow: React.FC<{
   dataActiveSession,
   sessionId,
   contentClassName = 'relative flex w-full items-center bg-background',
+  sessionActivity,
   children,
 }) => {
   const { direction } = useI18n();
@@ -108,7 +110,7 @@ export const MobileSwipeActionsRow: React.FC<{
       <div ref={actionsRef} className="absolute inset-y-0 inset-s-0 flex items-stretch" style={{ width: actionsWidth }} aria-hidden={!revealed}>
         {actions}
       </div>
-      <div ref={contentRef} className={`${contentClassName} rounded-[inherit]`} onTransitionEnd={handleTransitionEnd} onTransitionCancel={handleTransitionEnd}>
+      <div ref={contentRef} className={`${contentClassName} rounded-[inherit]`} data-theme-part={sessionActivity ? 'session-row' : undefined} data-session-activity={sessionActivity} aria-current={sessionActivity && dataActiveSession ? 'page' : undefined} onTransitionEnd={handleTransitionEnd} onTransitionCancel={handleTransitionEnd}>
         {children}
       </div>
     </div>
@@ -197,10 +199,10 @@ export const MobileSessionRowActions: React.FC<{
         type="button"
         tabIndex={tabIndex}
         className={cn(
-          'flex flex-1 items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-destructive',
+          'flex flex-1 items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
           confirmingDelete
-            ? 'rounded-lg bg-destructive text-destructive-foreground'
-            : 'text-[var(--status-error)] active:opacity-80',
+            ? 'rounded-lg oc-control-danger bg-[var(--status-error)] text-[var(--oc-control-danger-ink)]'
+            : 'text-[var(--error-text)] active:opacity-80',
         )}
         aria-label={confirmingDelete
           ? t('mobile.sessions.confirmDeleteSessionAria', { title })

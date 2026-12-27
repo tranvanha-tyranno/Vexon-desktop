@@ -13,6 +13,7 @@ import {
   getShortcutBindingConflicts,
   isMenuAcceleratorCombo,
   isRiskyBrowserShortcut,
+  isShortcutAvailable,
   keyToShortcutToken,
   resolveShortcutEventKey,
   normalizeCombo,
@@ -23,6 +24,7 @@ import {
 } from '@/lib/shortcuts';
 import { useI18n } from '@/lib/i18n';
 import { isMacOS } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 
 const MODIFIER_KEYS = new Set(['shift', 'control', 'alt', 'meta']);
 const DEFAULT_MAX_KEY_COUNT = 3;
@@ -136,6 +138,10 @@ function modifierKeyUpToCombo(event: React.KeyboardEvent<HTMLDivElement>, option
   return parts.length > 0 ? normalizeCombo(parts.join('+')) : null;
 }
 
+function isBareBackspace(event: RecordingKeyboardEvent): boolean {
+  return event.key === 'Backspace' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+}
+
 // oxlint-disable-next-line react/only-export-components -- tested pure recording state transition
 export function settleShortcutRecordingState(state: ShortcutRecordingState): ShortcutRecordingState {
   return state.chords.length > 0 ? { ...state, livePreview: null, settled: true } : state;
@@ -155,8 +161,10 @@ export function updateShortcutRecordingState(
     return { ...state, livePreview: getModifierPreview(event, recordingOptions) };
   }
 
-  if (event.key === 'Backspace' && !recordingOptions.recordBackspace) {
-    return { chords: state.chords.slice(0, -1), livePreview: null, settled: false };
+  const waitingForSecondChord = state.chords.length === 1 && !state.settled;
+  if (isBareBackspace(event) && !waitingForSecondChord && !recordingOptions.recordBackspace) {
+    const remainingChords = state.chords.slice(0, -1);
+    return { chords: remainingChords, livePreview: null, settled: remainingChords.length > 0 };
   }
 
   const chord = keyboardEventToCombo(event, recordingOptions);
@@ -185,14 +193,11 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
   maxKeys = DEFAULT_MAX_KEY_COUNT,
 }) => {
   const { t } = useI18n();
+  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const actionLabel = (shortcut: CustomizableShortcutAction) => t(shortcut.settingsLabelKey);
-  const conflictActionLabel = (conflict: ShortcutBindingConflict) => (
-    conflict.action.customizable
-      ? actionLabel(conflict.action)
-      : formatShortcutForDisplay(conflict.action.defaultBinding)
-  );
   const [recording, setRecording] = React.useState<ShortcutRecordingState>({ chords: [], livePreview: null, settled: false });
   const recordingRef = React.useRef<HTMLDivElement>(null);
+  const isPrefixStyleAction = Boolean(action && 'prefixStyle' in action && action.prefixStyle);
 
   React.useEffect(() => {
     if (!action) return;
@@ -213,31 +218,34 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
 
   const combo = normalizeCombo(recording.chords.join(' '));
   const conflicts = React.useMemo(
-    () => action && combo ? getShortcutBindingConflicts(action.id, combo, overrides) : [],
-    [action, combo, overrides],
+    () => action && combo ? getShortcutBindingConflicts(action.id, combo, overrides, overviewFeatureAvailable) : [],
+    [action, combo, overrides, overviewFeatureAvailable],
   );
-  const protectedConflict = conflicts.find((conflict) => (
-    !conflict.action.customizable && conflict.kind !== 'contextual-prefix'
-  ));
+  const protectedConflict = conflicts.find((conflict) => !conflict.action.customizable);
   const customizableConflicts = conflicts.filter(isCustomizableConflict);
-  const prefixConflict = customizableConflicts.find((conflict) => conflict.kind === 'prefix');
+  const hiddenPrefixConflict = customizableConflicts.find((conflict) => conflict.kind === 'hidden-prefix');
   const exactConflict = customizableConflicts.find((conflict) => conflict.kind === 'exact');
-  const contextualPrefixConflict = conflicts.find((conflict) => conflict.kind === 'contextual-prefix');
+  const replacedConflict = exactConflict ?? hiddenPrefixConflict;
+  const prefixConflict = customizableConflicts.find((conflict) => (
+    conflict.kind === 'prefix' || (conflict.kind === 'hidden-prefix' && conflict !== replacedConflict)
+  ));
 
   const unsupportedMenuKey = Boolean(action && 'nativeMenu' in action && combo && !isMenuAcceleratorCombo(combo));
 
   const close = () => onOpenChange(false);
   const confirm = () => {
-    if (!recording.settled) setRecording(settleShortcutRecordingState);
+    if (!recording.settled) {
+      setRecording(settleShortcutRecordingState);
+      if (replacedConflict && !isShortcutAvailable(replacedConflict.action, overviewFeatureAvailable)) return;
+    }
     if (!action || !combo || protectedConflict || prefixConflict || unsupportedMenuKey) return;
-    onSave(action.id, combo, exactConflict?.action.id);
+    onSave(action.id, combo, replacedConflict?.action.id);
     close();
   };
   const handleRecordingEvent = (event: React.KeyboardEvent<HTMLDivElement>, phase: 'keydown' | 'keyup') => {
     event.preventDefault();
     event.stopPropagation();
 
-    const isPrefixStyleAction = Boolean(action && 'prefixStyle' in action && action.prefixStyle);
     if (phase === 'keyup' && isPrefixStyleAction && recording.chords.length === 0) {
       const modifierCombo = modifierKeyUpToCombo(event, { ...DEFAULT_RECORDING_OPTIONS, maxKeys });
       if (modifierCombo) {
@@ -245,7 +253,7 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
         return;
       }
     }
-    const nextRecording = updateShortcutRecordingState(recording, {
+    const keyEvent = {
       altKey: event.altKey,
       code: event.nativeEvent.code,
       ctrlKey: event.ctrlKey,
@@ -254,10 +262,13 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
       metaKey: event.metaKey,
       repeat: event.repeat,
       shiftKey: event.shiftKey,
-    }, phase, maxChords, { maxKeys });
-    setRecording(isPrefixStyleAction && nextRecording.chords.length > 1
-      ? recording
-      : nextRecording);
+    };
+    const nextRecording = updateShortcutRecordingState(recording, keyEvent, phase, maxChords, { maxKeys });
+    if (isPrefixStyleAction && nextRecording.chords.length > 1) {
+      setRecording(isBareBackspace(keyEvent) ? { chords: [], livePreview: null, settled: false } : recording);
+      return;
+    }
+    setRecording(nextRecording);
   };
 
   return (
@@ -274,11 +285,11 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
           <DialogTitle>
             {action ? t('settings.openchamber.keyboardShortcuts.dialog.title', { action: actionLabel(action) }) : ''}
           </DialogTitle>
-          <DialogDescription>{t(maxChords === 1 ? 'settings.openchamber.keyboardShortcuts.dialog.instructionsSingle' : 'settings.openchamber.keyboardShortcuts.dialog.instructions')}</DialogDescription>
+          <DialogDescription>{t(maxChords === 1 || isPrefixStyleAction ? 'settings.openchamber.keyboardShortcuts.dialog.instructionsSingle' : 'settings.openchamber.keyboardShortcuts.dialog.instructions')}</DialogDescription>
         </DialogHeader>
 
         <div
-          className="flex min-h-28 items-center justify-center rounded-lg border border-border bg-[var(--surface-elevated)] px-4 py-5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-28 items-center justify-center oc-control-focus rounded-[var(--oc-radius-tile)] oc-tile-inset px-4 py-5 text-center outline-none"
           tabIndex={0}
           ref={recordingRef}
           onKeyDown={(event) => handleRecordingEvent(event, 'keydown')}
@@ -317,16 +328,9 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
             {t('settings.openchamber.keyboardShortcuts.error.prefixConflict', { action: actionLabel(prefixConflict.action) })}
           </p>
         ) : null}
-        {recording.settled && exactConflict && !protectedConflict && !prefixConflict ? (
+        {recording.settled && replacedConflict && !protectedConflict && !prefixConflict ? (
           <p className="typography-meta text-[var(--status-warning)]">
-            {t('settings.openchamber.keyboardShortcuts.error.exactConflict', { action: actionLabel(exactConflict.action) })}
-          </p>
-        ) : null}
-        {recording.settled && contextualPrefixConflict && !protectedConflict && !prefixConflict ? (
-          <p className="typography-meta text-[var(--status-warning)]">
-            {t('settings.openchamber.keyboardShortcuts.warning.contextualPrefix', {
-              action: conflictActionLabel(contextualPrefixConflict),
-            })}
+            {t('settings.openchamber.keyboardShortcuts.error.exactConflict', { action: actionLabel(replacedConflict.action) })}
           </p>
         ) : null}
         {recording.settled && combo && isRiskyBrowserShortcut(combo) ? (
@@ -336,12 +340,11 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
         ) : null}
 
         <DialogFooter>
-          <Button type="button" variant="ghost" size="sm" onClick={close}>
+          <Button type="button" variant="ghost" onClick={close}>
             {t('settings.common.actions.cancel')}
           </Button>
           <Button
             type="button"
-            size="sm"
             disabled={!combo || (recording.settled && (Boolean(protectedConflict) || Boolean(prefixConflict) || unsupportedMenuKey))}
             onClick={confirm}
           >

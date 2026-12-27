@@ -1,38 +1,70 @@
-import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITORY, GIT_PATH_IS_UNTRACKED_DIRECTORY, GIT_PATH_NOT_FOUND, resolveDirectoryEntry } from './directory-entry.js';
+import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITORY, GIT_PATH_IS_UNTRACKED_DIRECTORY, GIT_PATH_NOT_FOUND, literalPathspec, PATHSPEC_MODE_ENV_NAMES, resolveDirectoryEntry } from './directory-entry.js';
 import { z } from 'zod';
-import { simpleGit } from 'simple-git';
+import { simpleGit } from './simple-git-loader.js';
 import { createSerialRefresh } from './serial-refresh.js';
+import { requestedRevertScopeSchema, resolveRevertScope, unstageForRevert } from './revert-scope.js';
+import { assertReadableCommittedSide, hasIndexEntry, readIndexEntries, restoreIndexEntries, unstageIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
 import { stripAppImageLauncherEnv } from '../inherited-env.js';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { spawn } from 'child_process';
 import { promisify } from 'util';
-import { createRequire } from 'module';
 import crypto from 'node:crypto';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
 import { readWorktreeDirectorySetting } from '../opencode/config-files.js';
-import { readProjectStartCommand } from '../opencode/project-start-command.js';
-import { normalizeGitOutputPath } from './output-path.js';
-import { readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
+import { readProjectStartCommand, readProjectStartCommandStrict } from '../opencode/project-start-command.js';
+import { carryProjectFiles } from '../node-self/project-files.js';
+import { normalizeGitOutputPath, readUtf8Names } from './output-path.js';
+import { NoWorkTreeError, readPorcelainStatus, readStatusLayoutSeparately, rejectNoWorkTree, runRepositoryProbe } from './status-layout.js';
+import { stripGitStartupWarnings } from './startup-warnings.js';
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn, launchesFrom } from './git-launch.js';
 import { assertLinkedRepositoryReachable, assertPathReachable, assertRepositoryReachable, directoryExists, execFileAsync, realpathOf } from './reachable-disk.js';
+import { spawnGit, type GitExecOptions, type GitProcess } from '../git-process/index.js';
 import { readWorktreeTopologyFingerprint } from './worktree-fingerprint.js';
+import { isUnbornHeadTarget } from './unborn-head.js';
+import { readIsLinkedWorktree } from './worktree-type.js';
 import { createWorktreeRegistry } from './worktree-registry.js';
+import { markCreateCommand, readCreateCommand, removeWithCreateCommandLock } from './create-command-lock.js';
+import { createSubmoduleArchive } from './worktree-archive-submodules.js';
+import { WORKTREE_BUSY_MESSAGE, WORKTREE_BUSY_RETRY_DELAYS_MS, createGitWorktreeRemoval, isWorktreeBusyError } from './worktree-git-removal.js';
+import { createWorktreeSnapshots, type WorktreeState } from './worktree-snapshot.js';
+import {
+  WORKTREE_ARCHIVE_REF_PREFIX, assertWorktreeArchiveId, formatWorktreeArchiveMessage, parseArchivedSubmodules, parseWorktreeArchiveMessage, sessionIdListSchema,
+} from './worktree-archive-record.js';
 import { overlayEnvironment } from '../environment/variables.js';
+import { withoutNoglob } from './network-env.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
+import { createWorkingTreeRangeDiff } from './working-tree-range-diff.js';
+import { createRangeFileVersionsReader } from './range-file-versions.js';
+import { isInsideOrSameDirectory, toGitPath } from './repository-paths.js';
 import { resolveSshAuthSock } from './ssh-auth-sock.js';
 import { knownWorktreeBootstrapFailureCode, worktreeBootstrapFailureMessage } from './worktree-bootstrap-storage.js';
+import {
+  WORKTREE_POPULATE_CONFIG_ARGS,
+  acquireMissingWorktreeObjects,
+  buildWorktreeNoNetworkEnv,
+  inspectWorktreeCheckoutPhase,
+  recordCheckoutFailure,
+  recoverRepairedWorktreeFailure,
+} from './worktree-population-recovery.js';
 import { createIntegration, normalizeIntegrateBranch } from './integrate.js';
 import { createIntegrateCheckouts, flagIntegrateCheckouts } from './integrate-checkouts.js';
 import { createIntegratePublisher } from './integrate-publish.js';
 import { BRANCH_CREATION_SOURCE_RE, findRestackedParent, isOwnRemoteCopy } from './branch-restack.js';
 import { createRemoteProvisioning } from './remote-provisioning.js';
 import { contributorProvenanceResult, createWorktreeResume } from './worktree-resume.js';
-import { cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
+import { assertValidBranchName, cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
+import { createStashOperations } from './stash.js';
+import { patchLinePath } from './patch-paths.js';
+import { decodeDetectedText } from '../fs/text-encoding.js';
+import { RESOLVED_WORKTREE_START_COMMIT } from './service-contracts.js';
+import { assertPathHasNoMergeConflict, readPathDiffShowingConflictAgainstHead } from './conflict-diff.js';
+import { readBranchAfterRebaseOrBisect, readBranchConfigRecords, readWorktreeOwnBranches } from './worktree-branch.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
+import { unpushedCountCandidates } from './unpushed-count-candidates.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import type {
@@ -48,7 +80,6 @@ import type {
 export type { RepositoryGitPaths } from './service-contracts.js';
 
 const fsp = fs.promises;
-const _require = createRequire(import.meta.url);
 let resolvedGitBinary: string | null = null;
 const worktreeBootstrapState = new Map<string, WorktreeBootstrapState>();
 const activeWorktreeBootstrapTasks = new Map<string, Set<Promise<unknown>>>();
@@ -71,7 +102,7 @@ const WORKTREE_INDEX_LOCK_RETRY_DELAY_MS = 250;
 const WORKTREE_INDEX_LOCK_STALE_DELAY_MS = 750;
 const WORKTREE_COMMAND_OUTPUT_MAX_CHARS = 20 * 1024 * 1024;
 
-const toBootstrapStateKey = (directory: string) => {
+const toResolvedDirectoryKey = (directory: string) => {
   const normalized = normalizeDirectoryPath(directory);
   if (!normalized) {
     return '';
@@ -80,13 +111,11 @@ const toBootstrapStateKey = (directory: string) => {
 };
 
 const toCanonicalBootstrapStateKey = async (directory: string) => {
-  const key = toBootstrapStateKey(directory);
+  const key = toResolvedDirectoryKey(directory);
   if (!key) {
     return '';
   }
-  const realPath = await realpathOf(key).catch(() => key);
-  const normalized = path.normalize(realPath);
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+  return canonicalPath(key);
 };
 
 const createWorktreeBootstrapState = <ErrorValue, Hydration, ErrorCode>(status: string, phase: string, error: ErrorValue | null = null, hydration?: Hydration, errorCode?: ErrorCode) => {
@@ -185,7 +214,7 @@ const releaseRolledBackAttemptFailure = async (key: string, bootstrapStore?: Boo
 };
 
 const trackWorktreeBootstrapTask = <Result>(directory: string, task: Promise<Result>) => {
-  const key = toBootstrapStateKey(directory);
+  const key = toResolvedDirectoryKey(directory);
   if (!key) {
     return task;
   }
@@ -207,7 +236,7 @@ const trackWorktreeBootstrapTask = <Result>(directory: string, task: Promise<Res
 };
 
 export const waitForActiveWorktreeBootstrap = async (directory: string) => {
-  const key = toBootstrapStateKey(directory);
+  const key = toResolvedDirectoryKey(directory);
   if (!key) {
     return;
   }
@@ -231,14 +260,14 @@ export const waitForActiveWorktreeBootstrap = async (directory: string) => {
 };
 
 const cancelWorktreeSetup = async (directory: string) => {
-  const canonicalKey = await canonicalPath(toBootstrapStateKey(directory));
+  const canonicalKey = await canonicalPath(toResolvedDirectoryKey(directory));
   for (const [trackedKey, cancellation] of worktreeSetupCancellations) {
     if (await canonicalPath(trackedKey) === canonicalKey) cancellation.abort();
   }
 };
 
 const hasActiveWorktreeBootstrap = async (directory: string) => {
-  const key = toBootstrapStateKey(directory);
+  const key = toResolvedDirectoryKey(directory);
   if (!key) {
     return false;
   }
@@ -363,7 +392,7 @@ const resolveExplicitGitBinary = () => {
   return null;
 };
 
-const resolveGitBinary = () => {
+export const getGitBinary = () => {
   if (process.platform !== 'win32') {
     return resolveExplicitGitBinary() || 'git';
   }
@@ -401,8 +430,6 @@ const resolveGitBinary = () => {
   resolvedGitBinary = preferredExe || discovered[0] || 'git.exe';
   return resolvedGitBinary;
 };
-
-const getGitBinary = () => resolveGitBinary();
 
 let gitEnvironment: GitEnvironment | null = null;
 
@@ -449,14 +476,13 @@ const directoryEnvironmentForGit = async (directory: string) => {
   return Object.fromEntries(Object.entries(variables).filter(([name]) => !isKeptOutOfGitOverlay(name)));
 };
 
-const buildGitEnv = async (directory: string) => {
+export const buildGitEnv = async (directory: string, withSshAgent = true) => {
   const inherited = stripAppImageLauncherEnv({ ...process.env });
   const variables = await directoryEnvironmentForGit(directory);
   const env = variables ? overlayEnvironment(inherited, variables) : inherited;
-  if (process.platform === 'win32') {
-    env.MSYS = [env.MSYS, 'noglob'].filter(Boolean).join(' ');
-  }
-  if (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim()) {
+  for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
+  if (process.platform === 'win32') env.MSYS = [env.MSYS, 'noglob'].filter(Boolean).join(' ');
+  if (withSshAgent && (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim())) {
     const resolved = await resolveSshAuthSock();
     if (resolved) {
       env.SSH_AUTH_SOCK = resolved;
@@ -479,12 +505,11 @@ const simpleGitEnvOptions = (env: NodeJS.ProcessEnv) => {
   return { allowEnvironment: Object.keys(env), unsafe };
 };
 
-const createGit = async (directory: string, { stallTimeoutMs = 0, optionalLocks = true, extraEnv }: GitOptions = {}) => {
+const createGit = async (directory: string, { stallTimeoutMs = 0, optionalLocks = true, extraEnv, network = false }: GitOptions = {}) => {
   await directoryReachability.assertReachable(directory);
-  const env = { ...(await buildGitEnv(directory)), ...extraEnv };
-  if (!optionalLocks) {
-    env.GIT_OPTIONAL_LOCKS = '0';
-  }
+  const gitEnv = await buildGitEnv(directory);
+  const env = { ...(network ? withoutNoglob(gitEnv) : gitEnv), ...extraEnv };
+  if (!optionalLocks) env.GIT_OPTIONAL_LOCKS = '0';
   const spawnOptions = { windowsHide: true };
   const timeout = stallTimeoutMs > 0 ? { block: stallTimeoutMs } : undefined;
   const binary = getGitBinary();
@@ -538,16 +563,8 @@ const normalizePath = <Value>(value: Value) => {
   return normalized.replace(/\\/g, '/');
 };
 
-const getGitIndexMutationQueueKey = (directory: string) => {
-  const normalized = normalizeDirectoryPath(directory);
-  if (!normalized) {
-    return '';
-  }
-  return path.resolve(normalized);
-};
-
 const withGitIndexMutationQueue = async <Result>(directory: string, task: () => Promise<Result>) => {
-  let key = getGitIndexMutationQueueKey(directory);
+  let key = toResolvedDirectoryKey(directory);
   try {
     const directoryPath = normalizeDirectoryPath(directory);
     if (directoryPath) {
@@ -577,7 +594,7 @@ const withGitIndexMutationQueue = async <Result>(directory: string, task: () => 
 
 const normalizeFilePathList = <Paths>(paths: Paths) => Array.from(new Set<string>(
   (Array.isArray(paths) ? paths : [paths])
-    .map((value) => String(value || '').trim())
+    .map((value) => String(value || ''))
     .filter(Boolean)
 ));
 
@@ -590,13 +607,6 @@ const validateRepositoryFilePaths = (directoryPath: string, filePaths: string[])
       throw new Error(`Path is outside repository: ${filePath}`);
     }
   }
-};
-
-const toGitPath = (value: string) => value.replace(/\\/g, '/');
-
-const isInsideOrSameDirectory = (root: string, target: string) => {
-  const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 };
 
 const toRepositoryRoot = (directoryPath: string, topLevel: string) => {
@@ -645,9 +655,8 @@ const readGitEntryMode = async (repoRoot: string, args: string[], repoPath: stri
   return null;
 };
 
-const resolveGitFileContext = async (directoryPath: string, git: SimpleGit, filePath: string | undefined, repoRootOverride: string | null = null, { acceptUntrackedDirectory = false } = {}) => {
+const resolveGitFileContext = async (directoryPath: string, filePath: string | undefined, repoRoot: string, { acceptUntrackedDirectory = false } = {}) => {
   if (filePath === undefined) throw new TypeError('Git file path is required');
-  const repoRoot = repoRootOverride || await resolveGitRepositoryRoot(directoryPath, git);
   const candidates = Array.from(new Set([
     path.resolve(repoRoot, filePath),
     path.resolve(directoryPath, filePath),
@@ -664,8 +673,8 @@ const resolveGitFileContext = async (directoryPath: string, git: SimpleGit, file
     const worktreeEntry = await fsp.lstat(absolutePath).catch(() => null);
     const isSymbolicLink = worktreeEntry?.isSymbolicLink() ?? false;
     const existsInWorktree = worktreeEntry?.isFile() || isSymbolicLink;
-    const indexMode = await readGitEntryMode(repoRoot, ['ls-files', '--stage', '-z', '--', `:(literal)${repoPath}`], repoPath);
-    const headMode = await readGitEntryMode(repoRoot, ['ls-tree', '-z', 'HEAD', '--', repoPath], repoPath);
+    const indexMode = await readGitEntryMode(repoRoot, ['ls-files', '--stage', '-z', '--', literalPathspec(repoPath)], repoPath);
+    const headMode = await readGitEntryMode(repoRoot, ['ls-tree', '-z', 'HEAD', '--', literalPathspec(repoPath)], repoPath);
 
     if (existsInWorktree || indexMode || headMode) {
       return {
@@ -842,7 +851,7 @@ const normalizeStartRef = (value: string | null | undefined) => {
 };
 
 function isValidCommitHash(hash: unknown): hash is string {
-  return typeof hash === 'string' && /^[0-9a-fA-F]{7,40}$/.test(hash);
+  return typeof hash === 'string' && /^[0-9a-fA-F]{7,64}$/.test(hash);
 }
 
 const resolveRemoteBranchRef = async (primaryWorktree: string, value: string) => {
@@ -970,27 +979,6 @@ const hasRemote = async (git: SimpleGit, directory: string, remoteName: string) 
   return exists;
 };
 
-const _buildRawGitOptions = (raw: string[] | Record<string, string | boolean | number | null>) => {
-  if (Array.isArray(raw)) {
-    return raw.map((value) => String(value || '').trim()).filter(Boolean);
-  }
-
-  if (!raw) {
-    return [];
-  }
-
-  return Object.entries(raw).flatMap(([key, value]) => {
-    const option = String(key || '').trim();
-    if (!option || value === false) {
-      return [];
-    }
-    if (value === true || value == null) {
-      return [option];
-    }
-    return [option, String(value)];
-  });
-};
-
 const getRemoteBranchComparison = async (git: SimpleGit, remoteName: string, branchName: string) => {
   const remote = String(remoteName || '').trim();
   const branch = String(branchName || '').trim();
@@ -1038,20 +1026,21 @@ const isMissingDirectoryError = <Failure>(error: Failure) => {
   return /directory that does not exist|does not exist|no such file or directory/i.test(text);
 };
 
-export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0 }: GitCommandOptions = {}): Promise<GitCommandResult> => {
+export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0, input, indexFile, local = false, network = false, signal }: GitCommandOptions = {}): Promise<GitCommandResult> => {
+  const readsEnd = Date.now() + timeoutMs;
   try {
     await directoryReachability.assertReachable(cwd);
-    const options: import('node:child_process').ExecFileOptionsWithStringEncoding = {
+    const gitEnv = envOverride || await buildGitEnv(cwd, !local);
+    const env = network ? withoutNoglob(gitEnv) : gitEnv;
+    const options: GitExecOptions & { encoding?: BufferEncoding } = {
       cwd,
-      env: envOverride || await buildGitEnv(cwd),
+      env: indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile },
       windowsHide: true,
       maxBuffer: 20 * 1024 * 1024,
     };
-    if (timeoutMs > 0) {
-      options.timeout = timeoutMs;
-      options.killSignal = 'SIGKILL';
-    }
-    const { stdout, stderr } = await execFileAsync(getGitBinary(), args, options);
+    if (input !== undefined) options.input = input;
+    if (timeoutMs > 0) Object.assign(options, { deadline: readsEnd, killSignal: 'SIGKILL' });
+    const { stdout, stderr } = await execFileAsync(getGitBinary(), args, { ...options, signal });
     return {
       success: true,
       exitCode: 0,
@@ -1062,7 +1051,7 @@ export const runGitCommand = async (cwd: string, args: string[], { env: envOverr
     const code = errorField(error, 'code');
     return {
       success: false,
-      exitCode: isInteger(code) ? code : null,
+      exitCode: isInteger(code) && errorField(error, 'killed') !== true ? code : null,
       stdout: String(errorField(error, 'stdout') || ''),
       stderr: String(errorField(error, 'stderr') || ''),
       message: parseGitErrorText(error),
@@ -1132,31 +1121,8 @@ const getFileIdentity = async (filePath: string) => {
   }
 };
 
-const WORKTREE_POPULATE_CONFIG_ARGS = [
-  '-c', 'core.longpaths=true',
-  '-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
-  '-c', 'core.fsmonitor=false',
-  '-c', 'submodule.recurse=false',
-  '-c', 'fetch.recurseSubmodules=false',
-  '-c', 'filter.lfs.process=',
-  '-c', 'filter.lfs.smudge=',
-  '-c', 'filter.lfs.clean=',
-  '-c', 'filter.lfs.required=false',
-];
-
 const buildWorktreePopulateCommand = async (directory: string) => {
-  const env: NodeJS.ProcessEnv = {
-    ...(await buildGitEnv(directory)),
-    GIT_ALLOW_PROTOCOL: '',
-    GIT_LFS_SKIP_SMUDGE: '1',
-    GIT_NO_LAZY_FETCH: '1',
-    GIT_NO_REPLACE_OBJECTS: '1',
-    GIT_TERMINAL_PROMPT: '0',
-  };
-  delete env.GIT_CONFIG_PARAMETERS;
-  for (const key of Object.keys(env)) {
-    if (/^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/.test(key)) delete env[key];
-  }
+  const env = await buildWorktreeNoNetworkEnv(directory, buildGitEnv);
   const configured = await runGitCommand(directory, [
     ...WORKTREE_POPULATE_CONFIG_ARGS,
     'config', '--includes', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(process|smudge|clean|required)$',
@@ -1204,6 +1170,7 @@ export const ensureWorktreeLongpaths = async (directory: string) => {
 
 export const populateWorktreeWithLockRecovery = async (directory: string) => {
   await ensureWorktreeLongpaths(directory);
+  await acquireMissingWorktreeObjects(directory, { buildGitEnv, runGitCommand });
   const command = await buildWorktreePopulateCommand(directory);
 
   let result = await runGitCommand(directory, command.args, { env: command.env });
@@ -1444,8 +1411,6 @@ const normalizeIntegratePath = <Value>(value: Value, fieldName: string) => {
   return path.resolve(target);
 };
 
-const runGitOk = (result: GitCommandResult) => Boolean(result?.success);
-
 const ensureLocalIntegrateBranch = async (repoRoot: string, candidate: string) => {
   const raw = normalizeIntegrateBranch(candidate, 'targetBranch');
   if (raw === 'HEAD') {
@@ -1453,7 +1418,7 @@ const ensureLocalIntegrateBranch = async (repoRoot: string, candidate: string) =
   }
 
   const hasLocal = await runGitCommand(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${raw}`]);
-  if (runGitOk(hasLocal)) {
+  if (hasLocal.success) {
     return raw;
   }
 
@@ -1467,7 +1432,7 @@ const ensureLocalIntegrateBranch = async (repoRoot: string, candidate: string) =
   }
 
   const remoteCheck = await runGitCommand(repoRoot, ['show-ref', '--verify', '--quiet', `refs/remotes/origin/${raw}`]);
-  if (runGitOk(remoteCheck)) {
+  if (remoteCheck.success) {
     await runGitCommandOrThrow(repoRoot, ['branch', '--track', raw, `origin/${raw}`], 'Failed to track remote branch');
     return raw;
   }
@@ -1487,7 +1452,7 @@ export async function computeIntegratePlan(input: IntegratePlanInput = {}) {
   const cherry = await runGitCommandOrThrow(repoRoot, ['cherry', targetBranch, sourceBranch], 'Failed to compute cherry commits');
   const plus = new Set<string>();
   for (const line of trimGitLines(cherry.stdout)) {
-    const match = line.match(/^\+\s+([0-9a-f]{7,40})\b/i);
+    const match = line.match(/^\+\s+([0-9a-f]{7,64})\b/i);
     if (match) {
       plus.add(match[1] ?? '');
     }
@@ -1515,7 +1480,7 @@ export async function getIntegrateConflictDetails<Path>(tmpDir: Path) {
   const target = normalizeIntegratePath(tmpDir, 'tempWorktreePath');
   const [status, unmerged, diff, meta, patch] = await Promise.all([
     runGitCommand(target, ['status', '--porcelain']),
-    runGitCommand(target, ['diff', '--name-only', '--diff-filter=U']),
+    runGitCommand(target, ['diff', '--name-only', '-z', '--diff-filter=U']),
     runGitCommand(target, ['diff', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']),
     runGitCommand(target, ['show', '--no-patch', '--pretty=fuller', 'CHERRY_PICK_HEAD']),
     runGitCommand(target, ['show', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', 'CHERRY_PICK_HEAD']),
@@ -1523,7 +1488,7 @@ export async function getIntegrateConflictDetails<Path>(tmpDir: Path) {
 
   return {
     statusPorcelain: String(status.stdout || ''),
-    unmergedFiles: trimGitLines(unmerged.stdout),
+    unmergedFiles: String(unmerged.stdout || '').split('\0').filter(Boolean),
     diff: String(diff.stdout || diff.stderr || ''),
     currentPatchMeta: String(meta.stdout || meta.stderr || ''),
     currentPatch: String(patch.stdout || patch.stderr || ''),
@@ -1533,8 +1498,8 @@ export async function getIntegrateConflictDetails<Path>(tmpDir: Path) {
 export async function isIntegrateInProgress<Path>(tmpDir: Path) {
   const target = normalizeIntegratePath(tmpDir, 'tempWorktreePath');
   const head = await runGitCommand(target, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  if (!runGitOk(head)) await assertRepositoryReachable(target);
-  return { inProgress: runGitOk(head) };
+  if (!head.success) await assertRepositoryReachable(target);
+  return { inProgress: head.success };
 }
 
 const integration = createIntegration({
@@ -1616,7 +1581,6 @@ const resolveWorktreeProjectContext = async (directory: string, options: { toler
   return {
     projectID,
     requestedDirectory: directoryPath,
-    sandbox,
     primaryWorktree,
     worktreeRoot,
     legacyWorktreeRoot,
@@ -1726,7 +1690,7 @@ const findBranchInUse = async (primaryWorktree: string, localBranchName: string)
   }) || null;
 };
 
-const isBranchKeptOnWorktreeRemoval = async (primaryWorktree: string, branchName: string) => {
+export const isBranchKeptOnWorktreeRemoval = async (primaryWorktree: string, branchName: string) => {
   if (await findBranchInUse(primaryWorktree, branchName)) return true;
   const { git } = await createRepositoryGitContext(primaryWorktree);
   return Object.values(await getRemoteDefaultBranches(git)).includes(branchName);
@@ -1871,7 +1835,7 @@ const createWorktreeWithCommand = async ({ primaryWorktree, directory, branch, b
     env: { WORKTREE_PATH: directory, WORKTREE_BRANCH: branch },
   });
   const found = await findWorktreeAtPath(primaryWorktree, directory);
-  if (found) await markWorktreeCreatedByCommand(found.path, found.path === directory ? '' : directory);
+  if (found) await markCreateCommand(await worktreeCreatedByCommandMarkPath(found.path), found.path === directory ? '' : directory);
   if (!result.success) {
     throw failure(`Worktree create command failed: ${shownCommandFailure(result, WORKTREE_CREATE_COMMAND_OUTPUT_MAX_CHARS)}`);
   }
@@ -1901,21 +1865,6 @@ const worktreeCreatedByCommandMarkPath = async (worktreeDirectory: string) => {
   return gitDir.success ? path.join(normalizeGitOutputPath(gitDir.stdout.trim()), CREATED_BY_COMMAND_MARK) : null;
 };
 
-const markWorktreeCreatedByCommand = async (worktreeDirectory: string, link: string) => {
-  const markPath = await worktreeCreatedByCommandMarkPath(worktreeDirectory);
-  if (!markPath) return;
-  await fsp.writeFile(markPath, link).catch((error) => {
-    console.warn('Failed to mark a worktree made by the create command:', error instanceof Error ? error.message : String(error));
-  });
-};
-
-const readWorktreeCreatedByCommand = async (worktreeDirectory: string) => {
-  const markPath = await worktreeCreatedByCommandMarkPath(worktreeDirectory).catch(() => null);
-  if (!markPath) return null;
-  const link = await fsp.readFile(markPath, 'utf8').catch(() => null);
-  return link === null ? null : { link: link.trim() };
-};
-
 const samePathOf = async (input: string) => path.join(await canonicalPath(path.dirname(input)), path.basename(input));
 
 const removeCreateCommandLink = async (link: string | undefined, worktreeDirectory: string) => {
@@ -1933,6 +1882,7 @@ const removeCreateCommandLink = async (link: string | undefined, worktreeDirecto
 };
 
 const runWorktreeStartScripts = async (directory: string, projectDirectory: string, startCommand: string | undefined, signal: AbortSignal) => {
+  await carryProjectFiles(projectDirectory, directory, runGitCommand);
   const projectStart = await readProjectStartCommand(projectDirectory);
   if (projectStart) {
     const projectResult = await runWorktreeStartCommand(directory, projectStart, { signal });
@@ -1943,9 +1893,7 @@ const runWorktreeStartScripts = async (directory: string, projectDirectory: stri
   }
 
   const extraCommand = String(startCommand || '').trim();
-  if (!extraCommand) {
-    return;
-  }
+  if (!extraCommand) return;
   const extraResult = await runWorktreeStartCommand(directory, extraCommand, { signal });
   if (!extraResult.success) {
     console.warn('Worktree start command failed:', extraResult.message || extraResult.stderr || extraResult.stdout);
@@ -1972,7 +1920,7 @@ const queueWorktreeBootstrap = (args: WorktreeBootstrapTask) => {
     resumed,
     disposeInstance,
   } = args;
-  const setupKey = toBootstrapStateKey(directory);
+  const setupKey = toResolvedDirectoryKey(directory);
   const setupCancellation = new AbortController();
   worktreeSetupCancellations.set(setupKey, setupCancellation);
   const task = new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -1997,7 +1945,6 @@ const queueWorktreeBootstrap = (args: WorktreeBootstrapTask) => {
           primaryWorktree,
           worktreeDirectory: directory,
           localBranch,
-          setUpstream,
           upstreamRemote,
           upstreamBranch,
           ensureRemoteName,
@@ -2041,9 +1988,9 @@ const queueWorktreeBootstrap = (args: WorktreeBootstrapTask) => {
         ? error instanceof Error ? error.message : 'Worktree checkout hydration did not complete'
         : pathLengthFailure
           ? formatWorktreePopulateError(error instanceof Error ? error.message : error)
-          : worktreeBootstrapFailureMessage(failureCode)
+          : worktreeBootstrapFailureMessage(failureCode, false)
             ?? 'Worktree bootstrap failed. Inspect the checkout and repair it before use.';
-      await setWorktreeBootstrapState(
+      const failed = await setWorktreeBootstrapState(
         directory,
         WORKTREE_BOOTSTRAP_FAILED,
         recordedPhase === WORKTREE_BOOTSTRAP_PHASE_GIT_READY
@@ -2053,7 +2000,8 @@ const queueWorktreeBootstrap = (args: WorktreeBootstrapTask) => {
         hydration,
         failureCode,
         bootstrapStore,
-      ).catch(() => {});
+      ).catch(() => null);
+      if (failed) await recordCheckoutFailure(directory, failed.updatedAt, !contributorFork && Boolean(String(startCommand || '').trim())).catch(() => {});
       console.warn('Worktree bootstrap task failed:', error instanceof Error ? error.message : String(error));
     });
 
@@ -2211,16 +2159,11 @@ const applyUpstreamConfiguration = async (args: UpstreamConfiguration) => {
     primaryWorktree,
     worktreeDirectory,
     localBranch,
-    setUpstream,
     upstreamRemote,
     upstreamBranch,
     ensureRemoteName,
     ensureRemoteUrl,
   } = args;
-
-  if (!setUpstream) {
-    return;
-  }
 
   if (ensureRemoteName && ensureRemoteUrl) {
     await ensureRemoteWithUrl(primaryWorktree, ensureRemoteName, ensureRemoteUrl);
@@ -2267,12 +2210,20 @@ const probeRepository = async (
 
   await assertLinkedRepositoryReachable(directoryPath);
   const options: GitCommandOptions = { timeoutMs: GIT_PROBE_TIMEOUT_MS };
-  if (failOnGitError) options.env = { ...await buildGitEnv(directoryPath), LC_ALL: 'C' };
+  if (failOnGitError) options.env = {
+    ...await buildGitEnv(directoryPath),
+    LC_ALL: 'C',
+    GIT_TRACE: '0',
+    GIT_TRACE2: '0',
+    GIT_TRACE2_EVENT: '0',
+    GIT_TRACE2_PERF: '0',
+    GIT_TRACE_PERFORMANCE: '0',
+  };
   const { result, statusLayout } = await runRepositoryProbe((args) => runGitCommand(directoryPath, args, options), withStatusLayout);
   const [gitDir = '', topLevel = ''] = result.stdout.split(/\r?\n/).map((line) => line.trim());
   if (!gitDir) await assertRepositoryReachable(directoryPath);
   if (failOnGitError && !result.success) {
-    if (result.exitCode === 128 && !gitDir && /^fatal: not a git repository \(or any (?:of the parent directories\):|parent up to mount point [^\r\n]+\))/i.test(result.stderr.trim())) {
+    if (result.exitCode === 128 && !gitDir && /^fatal: not a git repository \(or any (?:of the parent directories\):|parent up to mount point [^\r\n]+\))/i.test(stripGitStartupWarnings(result.stderr))) {
       return notRepository;
     }
     if (!(gitDir && result.exitCode === 128 && /must be run in a work tree/i.test(result.stderr))) {
@@ -2462,7 +2413,7 @@ const GIT_STATUS_STALL_TIMEOUT_MS = 120_000;
 const GIT_UNTRACKED_LISTING_STALL_TIMEOUT_MS = 60_000;
 const GIT_PROBE_TIMEOUT_MS = 30_000;
 
-const killProcessTree = (child: ChildProcess) => {
+const killProcessTree = (child: GitProcess) => {
   if (!child.pid) return;
   if (process.platform === 'win32') {
     try {
@@ -2479,10 +2430,9 @@ const listUntrackedFilesBounded = async (repoRoot: string, dirPath: string, limi
   const env = await buildGitEnv(repoRoot);
   await directoryReachability.assertReachable(repoRoot);
   return new Promise<{ paths: string[]; truncated: boolean }>((resolve, reject) => {
-    const child = spawn(getGitBinary(), gitArgsIn(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z', '--', dirPath]), {
+    const child = spawnGit(getGitBinary(), gitArgsIn(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z', '--', dirPath]), {
       cwd: GIT_LAUNCH_DIRECTORY,
       env,
-      windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     const paths: string[] = [];
@@ -2508,7 +2458,7 @@ const listUntrackedFilesBounded = async (repoRoot: string, dirPath: string, limi
       }, GIT_UNTRACKED_LISTING_STALL_TIMEOUT_MS);
     };
     armStallTimer();
-    child.stdout.on('data', (chunk) => {
+    child.stdout?.on('data', (chunk) => {
       armStallTimer();
       if (truncated) return;
       pending += chunk.toString('utf8');
@@ -2668,10 +2618,10 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
     const gitOptions = { stallTimeoutMs: GIT_STATUS_STALL_TIMEOUT_MS, optionalLocks: false };
     const { directoryPath, repoRoot, git } = repository.repoRoot
       ? { directoryPath: normalizedDirectory, repoRoot: repository.repoRoot, git: await createGit(repository.repoRoot, gitOptions) }
-      : await createRepositoryGitContext(normalizedDirectory, gitOptions);
+      : await createRepositoryGitContext(normalizedDirectory, gitOptions).catch((error) => rejectNoWorkTree((args) => runGitCommand(normalizedDirectory, args, { timeoutMs: GIT_PROBE_TIMEOUT_MS }), error));
 
-    const [status, { gitPaths, unborn }] = await Promise.all([
-      git.status(['-unormal']),
+    const [status, { gitPaths, unborn, headCommit }] = await Promise.all([
+      readPorcelainStatus(git, ['-unormal']),
       repository.statusLayout ?? readStatusLayoutSeparately(repoRoot, git, () => runGitCommand(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'], { timeoutMs: GIT_PROBE_TIMEOUT_MS })),
     ]);
     status.files = await expandUntrackedDirectories(repoRoot, status.files);
@@ -2829,13 +2779,13 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
     let aheadBase = null;
     let upstreamComparison;
 
-    if (!lightMode && !tracking && status.current && !unborn) {
+    const upstreamGone = !lightMode && Boolean(tracking) && ahead === 0 && behind === 0 && !(await refResolvesToCommit(git, '@{upstream}'));
+    if (!lightMode && (!tracking || upstreamGone) && status.current && !unborn) {
       const baseRef = await selectBaseRefForUnpublished();
-      if (baseRef) {
+      if (baseRef || upstreamGone) {
         const countRaw = await git
-          .raw(['rev-list', '--count', 'HEAD', '--not', baseRef, '--remotes'])
-          .then((value) => String(value || '').trim())
-          .catch(() => '');
+          .raw(['rev-list', '--count', '--ignore-missing', 'HEAD', '--not', ...(baseRef ? [baseRef] : []), '--remotes', '--'])
+          .then((value) => String(value || '').trim(), (error) => (upstreamGone ? Promise.reject(error) : ''));
         const count = parseInt(countRaw, 10);
         if (Number.isFinite(count)) {
           ahead = count;
@@ -2901,7 +2851,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
     return {
       current: status.current,
       tracking,
-      unborn,
+      unborn, headCommit,
       ahead,
       behind,
       aheadBase,
@@ -2912,7 +2862,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
         working_dir: f.working_dir,
         previousPath: f.from || undefined,
       })),
-      isClean: status.isClean(),
+      isClean: status.files.length === 0,
       diffStats: lightMode ? undefined : diffStats,
       mergeInProgress,
       rebaseInProgress,
@@ -2922,7 +2872,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
       await assertRepositoryReachable(normalizedDirectory);
       throw new Error('fatal: not a git repository (or any of the parent directories): .git');
     }
-    console.error('Failed to get Git status:', error);
+    if (!(error instanceof NoWorkTreeError)) console.error('Failed to get Git status:', error);
     throw error;
   }
 }
@@ -2943,14 +2893,14 @@ const getNoIndexDiff = async (repoRoot: string, repoPath: string, contextLines: 
 export async function getDiff(directory: string, { path: filePath, staged = false, contextLines = 3, previousPath }: DiffOptions = {}) {
   const context = await createRepositoryGitContext(directory);
   const fileContext = filePath
-    ? await resolveGitFileContext(context.directoryPath, context.directoryGit, filePath, context.repoRoot)
+    ? await resolveGitFileContext(context.directoryPath, filePath, context.repoRoot)
     : null;
   return readDiff(context, fileContext, { staged, contextLines, previousPath });
 }
 
 export async function getPathDiff(directory: string, { path: filePath, staged = false, contextLines = 3, previousPath }: DiffOptions = {}) {
   const context = await createRepositoryGitContext(directory);
-  const fileContext = await resolveGitFileContext(context.directoryPath, context.directoryGit, filePath, context.repoRoot);
+  const fileContext = await resolveGitFileContext(context.directoryPath, filePath, context.repoRoot);
   const diff = await readDiff(context, fileContext, { staged, contextLines, previousPath });
   if (!fileContext.isSubmodule) return { diff, submodule: null };
   return { diff, submodule: await readSubmoduleState(context.repoRoot, fileContext) };
@@ -2971,7 +2921,7 @@ export async function getPathDiffs(directory: string, { paths: filePaths = [], s
       const index = cursor++;
       const filePath = paths[index];
       try {
-        const fileContext = await resolveGitFileContext(context.directoryPath, context.directoryGit, filePath, context.repoRoot);
+        const fileContext = await resolveGitFileContext(context.directoryPath, filePath, context.repoRoot);
         const diff = await readDiff(context, fileContext, { staged, contextLines });
         const submodule = fileContext.isSubmodule ? await readSubmoduleState(context.repoRoot, fileContext) : null;
         results[index] = { path: filePath, diff, submodule };
@@ -2999,11 +2949,11 @@ async function readDiff({ repoRoot, git }: RepositoryGitContext, fileContext: Gi
       args.push('--cached');
     }
 
-    if (fileContext) {
-      args.push('--', ...[previousPath, fileContext.repoPath].filter(Boolean).map((value) => `:(literal)${value}`));
-    }
+    const pathspecs = fileContext
+      ? ['--', ...[previousPath, fileContext.repoPath].filter(Boolean).map((value) => `:(literal)${value}`)]
+      : [];
 
-    const diff = await git.raw(args);
+    const diff = await readPathDiffShowingConflictAgainstHead(git, args, pathspecs);
     if (diff && diff.trim().length > 0) {
       return diff;
     }
@@ -3017,7 +2967,7 @@ async function readDiff({ repoRoot, git }: RepositoryGitContext, fileContext: Gi
     }
 
     try {
-      await git.raw(['ls-files', '--error-unmatch', '--', fileContext.repoPath]);
+      await git.raw(['ls-files', '--error-unmatch', '--', literalPathspec(fileContext.repoPath)]);
       return diff;
     } catch {
       if (fileContext.isSymbolicLink) {
@@ -3044,23 +2994,21 @@ async function readDiff({ repoRoot, git }: RepositoryGitContext, fileContext: Gi
 
 export async function listUntrackedPaths(directory: string) {
   const { repoRoot } = await createRepositoryGitContext(directory);
-  const result = await runGitCommand(repoRoot, [
+  const result = await execFileAsync(getGitBinary(), [
     'ls-files',
     '--others',
     '--exclude-standard',
-  ]);
-  if (!result.success) return [];
-  return String(result.stdout || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
+    '-z',
+  ], { cwd: repoRoot, env: await buildGitEnv(repoRoot), encoding: 'buffer', windowsHide: true, maxBuffer: 20 * 1024 * 1024 }).catch(() => null);
+  if (!result) return [];
+  return readUtf8Names(result.stdout);
 }
 
 export async function getUntrackedDiffs(directory: string, filePaths: string[] = [], { concurrency = 8, contextLines = 3 } = {}) {
   const paths = (Array.isArray(filePaths) ? filePaths : []).filter((value) => isPrimitiveString(value) && value);
   if (paths.length === 0) return [];
 
-  const { directoryPath, directoryGit, repoRoot } = await createRepositoryGitContext(directory);
+  const { directoryPath, repoRoot } = await createRepositoryGitContext(directory);
   const results = new Array<string>(paths.length).fill('');
   let cursor = 0;
 
@@ -3068,7 +3016,7 @@ export async function getUntrackedDiffs(directory: string, filePaths: string[] =
     while (cursor < paths.length) {
       const index = cursor++;
       try {
-        const fileContext = await resolveGitFileContext(directoryPath, directoryGit, paths[index], repoRoot);
+        const fileContext = await resolveGitFileContext(directoryPath, paths[index], repoRoot);
         results[index] = await getNoIndexDiff(repoRoot, fileContext.repoPath, contextLines);
       } catch {
         results[index] = '';
@@ -3099,49 +3047,10 @@ async function assertRangeRefsResolve(git: SimpleGit, repoRoot: string, refs: st
   }
 }
 
-async function runWorkingTreeRangeDiff(context: RepositoryGitContext, baseRef: string, headRef: string, args: string[], paths: string[] = []) {
-  const { git, repoRoot } = context;
-  const readHead = async () => {
-    const commit = (await git.raw(['rev-parse', '--verify', 'HEAD'])).trim();
-    const ref = (await git.raw(['symbolic-ref', '--quiet', 'HEAD'])).trim();
-    return `${commit}\n${ref}`;
-  };
-  const startingHead = await readHead();
-  const [headCommit = '', currentRef] = startingHead.split('\n');
-  const requestedRef = (await git.raw(['rev-parse', '--verify', '--symbolic-full-name', '--end-of-options', headRef])).trim();
-  if (requestedRef !== currentRef) {
-    throw new Error('Working-tree comparisons require the checked-out branch. Refresh and try again.');
-  }
-  const mergeBase = (await git.raw(['merge-base', baseRef, headCommit])).trim();
-  const readDiff = async (comparisonGit: SimpleGit) => {
-    const output = await comparisonGit.raw([...args, mergeBase, '--', ...paths]);
-    if (await readHead() !== startingHead) {
-      throw new Error('The checked-out branch changed during comparison. Refresh and try again.');
-    }
-    return { output, mergeBase };
-  };
-  const untracked = await git.raw(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...paths]);
-  if (!untracked) return readDiff(git);
-
-  const temporaryDirectory = await fsp.mkdtemp(path.join(os.tmpdir(), 'openchamber-branch-diff-'));
-  try {
-    const indexPath = (await git.raw(['rev-parse', '--git-path', 'index'])).trim();
-    const temporaryIndex = path.join(temporaryDirectory, 'index');
-    await fsp.copyFile(path.resolve(repoRoot, indexPath), temporaryIndex);
-    const pathspecFile = path.join(temporaryDirectory, 'paths');
-    await fsp.writeFile(pathspecFile, untracked);
-    const comparisonGit = await createGit(repoRoot, {
-      extraEnv: { GIT_INDEX_FILE: temporaryIndex, GIT_LITERAL_PATHSPECS: '1' },
-    });
-    await comparisonGit.raw(['add', '--intent-to-add', '--pathspec-from-file=' + pathspecFile, '--pathspec-file-nul']);
-    return await readDiff(comparisonGit);
-  } finally {
-    await fsp.rm(temporaryDirectory, { recursive: true, force: true });
-  }
-}
+const runWorkingTreeRangeDiff = createWorkingTreeRangeDiff(createGit);
 
 export async function getRangeDiff(directory: string, { base, head, path: filePath, previousPath, contextLines = 3, includeWorkingTree = false }: RangeOptions = {}) {
-  const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
+  const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
   const baseRef = isPrimitiveString(base) ? base.trim() : '';
   const headRef = isPrimitiveString(head) ? head.trim() : '';
   if (!baseRef || !headRef) {
@@ -3157,7 +3066,7 @@ export async function getRangeDiff(directory: string, { base, head, path: filePa
   const paths = [];
   if (filePath) {
     try {
-      const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
+      const fileContext = await resolveGitFileContext(directoryPath, filePath, repoRoot);
       paths.push(...[previousPath, fileContext.repoPath].filter((value): value is string => Boolean(value)));
     } catch (error) {
       if (errorField(error, 'code') !== GIT_PATH_NOT_FOUND) throw error;
@@ -3183,47 +3092,7 @@ export async function getRangeDiff(directory: string, { base, head, path: filePa
   return diff;
 }
 
-export async function getRangeFileVersions(directory: string, { base, head, path: filePath, previousPath, includeWorkingTree = false }: RangeOptions = {}) {
-  const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
-  const baseRef = String(base ?? '').trim();
-  const headRef = String(head ?? '').trim();
-  if (!baseRef || !headRef || !filePath) throw new Error('base, head and path are required');
-  await assertRangeRefsResolve(git, repoRoot, [baseRef, headRef]);
-  const headCommit = (await git.raw(['rev-parse', '--verify', '--end-of-options', `${headRef}^{commit}`])).trim();
-  const mergeBase = (await git.raw(['merge-base', baseRef, headCommit])).trim();
-  const absolutePath = path.resolve(directoryPath, filePath);
-  const candidates = new Set([path.resolve(repoRoot, filePath), absolutePath]);
-  const repoPaths = Array.from(candidates)
-    .filter((candidate) => isInsideOrSameDirectory(repoRoot, candidate))
-    .map((candidate) => toGitPath(path.relative(repoRoot, candidate)));
-  const readRevision = async (revision: string, repoPath: string) => {
-    try {
-      const { stdout } = await execFileAsync(getGitBinary(), ['show', `${revision}:${repoPath}`], {
-        cwd: repoRoot,
-        encoding: 'buffer',
-        windowsHide: true,
-        maxBuffer: 50 * 1024 * 1024,
-      });
-      return stdout.length > 0 ? `data:application/octet-stream;base64,${stdout.toString('base64')}` : '';
-    } catch {
-      return '';
-    }
-  };
-  for (const repoPath of repoPaths) {
-    const basePath = previousPath ? toGitPath(path.relative(repoRoot, path.resolve(path.dirname(path.join(repoRoot, repoPath)), path.relative(path.dirname(filePath), previousPath)))) : repoPath;
-    const original = await readRevision(mergeBase, basePath);
-    let modified = '';
-    if (includeWorkingTree) {
-      modified = await fsp.readFile(path.join(repoRoot, repoPath))
-        .then((bytes) => `data:application/octet-stream;base64,${bytes.toString('base64')}`)
-        .catch(() => '');
-    } else {
-      modified = await readRevision(headCommit, repoPath);
-    }
-    if (modified || (original && !previousPath)) return { original, modified };
-  }
-  return { original: '', modified: '' };
-}
+export const getRangeFileVersions = createRangeFileVersionsReader({ createRepositoryGitContext, assertRangeRefsResolve, getGitBinary });
 
 export function parseBranchCreationSource(reflogText: string) {
   const { source, rebased } = readBranchCreation(reflogText);
@@ -3240,7 +3109,7 @@ function readBranchCreation(reflogText: string) {
     const match = lines[index]?.match(BRANCH_CREATION_SOURCE_RE);
     if (!match) continue;
     const source = (match[1] ?? '').trim();
-    if (!source || /^HEAD(@|$)/.test(source) || /^[0-9a-f]{7,40}$/i.test(source)) {
+    if (!source || /^HEAD(@|$)/.test(source) || /^[0-9a-f]{7,64}$/i.test(source)) {
       return { source: null, rebased };
     }
     return { source, rebased };
@@ -3480,7 +3349,7 @@ const isBinaryDiff = async (directoryPath: string, filePath: string, staged: boo
   if (staged) {
     args.push('--cached');
   }
-  args.push('--', filePath);
+  args.push('--', literalPathspec(filePath));
 
   const result = await runGitCommand(directoryPath, args);
   if (parseIsBinaryFromNumstat(result.stdout)) {
@@ -3488,14 +3357,10 @@ const isBinaryDiff = async (directoryPath: string, filePath: string, staged: boo
   }
 
   if (!staged) {
-    const tracked = await runGitCommand(directoryPath, ['ls-files', '--error-unmatch', '--', filePath]).then((r) => r.success);
+    const tracked = await runGitCommand(directoryPath, ['ls-files', '--error-unmatch', '--', literalPathspec(filePath)]).then((r) => r.success);
     if (!tracked) {
       const noIndex = await runGitCommand(directoryPath, ['diff', '--no-index', '--numstat', '--', '/dev/null', filePath]);
       if (parseIsBinaryFromNumstat(noIndex.stdout) || parseIsBinaryFromNumstat(noIndex.stderr) || parseIsBinaryFromNumstat(noIndex.message)) {
-        return true;
-      }
-      const text = `${noIndex.stdout || ''}\n${noIndex.stderr || ''}\n${noIndex.message || ''}`.toLowerCase();
-      if (text.includes('binary files') || text.includes('git binary patch')) {
         return true;
       }
     }
@@ -3509,10 +3374,10 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
     throw new Error('directory and path are required for getFileDiff');
   }
 
-  const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
+  const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
   const isImage = isImageFile(filePath) || isOfficeDocument(filePath);
   const mimeType = isImage ? getImageMimeType(filePath) : null;
-  const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
+  const fileContext = await resolveGitFileContext(directoryPath, filePath, repoRoot);
   const { absolutePath, repoPath, isSymbolicLink } = fileContext;
   const originalRepoPath = previousPath || repoPath;
 
@@ -3545,10 +3410,11 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
     ? [`HEAD:${originalRepoPath}`]
     : [...new Set([`:${repoPath}`, `:${originalRepoPath}`, `HEAD:${originalRepoPath}`])];
   let original = '';
+  let originalReadError: Error | undefined;
   for (const revision of originalRevisions) {
     try {
       if (isImage) {
-        const { stdout } = await execFileAsync(getGitBinary(), ['show', revision], {
+        const { stdout } = await execFileAsync(getGitBinary(), ['show', revision, '--'], {
           cwd: repoRoot,
           encoding: 'buffer',
           windowsHide: true,
@@ -3559,19 +3425,21 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
           break;
         }
       } else {
-        original = await git.show([revision]);
+        original = decodeDetectedText(await git.showBuffer([revision, '--']));
         break;
       }
-    } catch {
-      void 0;
+    } catch (error) {
+      originalReadError = error instanceof Error ? error : new Error(String(error));
     }
   }
+
+  if (staged && originalReadError) await assertReadableCommittedSide(git, originalRepoPath, originalReadError);
 
   let modified = '';
   try {
     if (staged) {
       if (isImage) {
-        const { stdout } = await execFileAsync(getGitBinary(), ['show', `:${repoPath}`], {
+        const { stdout } = await execFileAsync(getGitBinary(), ['show', `:${repoPath}`, '--'], {
           cwd: repoRoot,
           encoding: 'buffer',
           windowsHide: true,
@@ -3581,7 +3449,7 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
           modified = `data:${mimeType};base64,${stdout.toString('base64')}`;
         }
       } else {
-        modified = await git.show([`:${repoPath}`]);
+        modified = decodeDetectedText(await git.showBuffer([`:${repoPath}`, '--']));
       }
     } else {
       if (isSymbolicLink) {
@@ -3596,18 +3464,14 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
             isBinary: false,
           };
         }
-        if (isImage) {
-          const buffer = await fsp.readFile(absolutePath);
-          modified = `data:${mimeType};base64,${buffer.toString('base64')}`;
-        } else {
-          modified = await fsp.readFile(absolutePath, 'utf8');
-        }
+        const buffer = await fsp.readFile(absolutePath);
+        modified = isImage ? `data:${mimeType};base64,${buffer.toString('base64')}` : decodeDetectedText(buffer);
       }
     }
   } catch (error) {
-    if (error && isObjectValue(error) && errorField(error, 'code') === 'ENOENT') {
-      modified = '';
-    } else {
+    if (staged && !await hasIndexEntry(git, repoPath)) {
+      if (!originalReadError) await assertReadableCommittedSide(git, originalRepoPath);
+    } else if (staged || errorField(error, 'code') !== 'ENOENT') {
       console.error('Failed to read modified file contents for diff:', error);
       throw error;
     }
@@ -3623,21 +3487,21 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
 
 export async function revertFile(directory: string, filePath: string, options: { scope?: unknown } = {}) {
   return withGitIndexMutationQueue(directory, async () => {
-    const scope = options?.scope === 'working' ? 'working' : 'all';
     const directoryPath = normalizeDirectoryPath(directory);
     const directoryGit = await createGit(directoryPath);
     const repoRoot = await resolveGitRepositoryRoot(directoryPath, directoryGit);
-    const { absolutePath, repoPath } = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
+    const { absolutePath, repoPath } = await resolveGitFileContext(directoryPath, filePath, repoRoot);
     const git = await createGit(repoRoot);
-
+    const pathspec = literalPathspec(repoPath);
+    const scope = await resolveRevertScope(git, pathspec, filePath, requestedRevertScopeSchema.parse(options?.scope));
     const isTracked = await git
-      .raw(['ls-files', '--error-unmatch', '--', repoPath])
+      .raw(['ls-files', '--error-unmatch', '--', pathspec])
       .then(() => true)
       .catch(() => false);
 
     if (!isTracked) {
       try {
-        await git.raw(['clean', '-f', '-d', '--', repoPath]);
+        await git.raw(['clean', '-f', '-d', '--', pathspec]);
         return;
       } catch {
         try {
@@ -3653,19 +3517,13 @@ export async function revertFile(directory: string, filePath: string, options: {
       }
     }
 
-    if (scope === 'all') {
-      try {
-        await git.raw(['restore', '--staged', '--', repoPath]);
-      } catch {
-        await git.raw(['reset', 'HEAD', '--', repoPath]).catch(() => {});
-      }
-    }
+    if (scope === 'all') await unstageForRevert(git, pathspec);
 
     try {
-      await git.raw(['restore', '--', repoPath]);
+      await git.raw(['restore', '--', pathspec]);
     } catch {
       try {
-        await git.raw(['checkout', '--', repoPath]);
+        await git.raw(['checkout', '--', pathspec]);
       } catch (fallbackError) {
         console.error('Failed to revert git file:', fallbackError);
         throw fallbackError;
@@ -3680,39 +3538,6 @@ const HUNK_ACTION_FLAGS = {
   discard: ['--reverse'],
 } satisfies Record<HunkAction, string[]>;
 
-const parsePatchPathToken = (line: string): string | null => {
-  const value = String(line || '').replace(/^(?:-{3}|\+{3})\s+/, '');
-  if (!value || value === '/dev/null') {
-    return null;
-  }
-
-  if (value.startsWith('"')) {
-    let token = '"';
-    let escaped = false;
-    for (let index = 1; index < value.length; index += 1) {
-      const char = value[index];
-      token += char;
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === '"') {
-        break;
-      }
-    }
-
-    try {
-      const parsed: unknown = JSON.parse(token);
-      if (isPrimitiveString(parsed)) return parsed;
-      throw new TypeError('Invalid quoted patch path');
-    } catch {
-      return token.slice(1, token.endsWith('"') ? -1 : undefined);
-    }
-  }
-
-  return value.split('\t', 1)[0] || null;
-};
-
 const normalizePatchTargetPath = (value: string | null) => {
   if (!value || value === '/dev/null') {
     return null;
@@ -3725,7 +3550,7 @@ const extractPatchTargetPath = (patch: string) => {
   const header = firstHunk < 0 ? patch : patch.slice(0, firstHunk);
   const matches = [...header.matchAll(/^(?:-{3}|\+{3})\s+.+$/gm)];
   const realTargets = matches
-    .map((match) => normalizePatchTargetPath(parsePatchPathToken(match[0])))
+    .map((match) => normalizePatchTargetPath(patchLinePath(match[0])))
     .filter(Boolean);
   return realTargets.at(-1) || null;
 };
@@ -3751,9 +3576,10 @@ export async function applyHunk(directory: string, filePath: string, options: { 
   }
 
   return withGitIndexMutationQueue(directory, async () => {
-    const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
-    const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
+    const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
+    const fileContext = await resolveGitFileContext(directoryPath, filePath, repoRoot);
     validateRepositoryFilePaths(repoRoot, [fileContext.repoPath]);
+    await assertPathHasNoMergeConflict(git, fileContext.repoPath);
 
     const current = await getDiff(directory, { path: filePath, staged: action === 'unstage', contextLines: 3 });
     const starts = [...current.matchAll(/^@@\s/gm)].map((match) => match.index);
@@ -3794,58 +3620,8 @@ export async function applyHunk(directory: string, filePath: string, options: { 
   });
 }
 
-async function _collectDiffs(directory: string, files: string[] = []) {
-  const results = [];
-  for (const filePath of files) {
-    try {
-      const diff = await getDiff(directory, { path: filePath });
-      if (diff && diff.trim().length > 0) {
-        results.push({ path: filePath, diff });
-      }
-    } catch (error) {
-      console.error(`Failed to diff ${filePath}:`, error);
-    }
-  }
-  return results;
-}
+export const { listStashes, listStashesWithActions, countStashFiles, stashApply, stashDrop, stashPop } = createStashOperations(createRepositoryGitContext, async (directory, args) => { await directoryReachability.assertReachable(directory); return spawnGit(getGitBinary(), gitArgsIn(directory, args), { cwd: GIT_LAUNCH_DIRECTORY, env: await buildGitEnv(directory) }); });
 
-export async function listStashes(directory: string) {
-  const { git } = await createRepositoryGitContext(directory);
-  const output = await git.raw(['stash', 'list', '--format=%gd%x1f%gs%x1f%cr%x1f%H']);
-  return String(output || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [ref = '', message = '', relativeTime = '', hash = ''] = line.split('\x1f');
-      return { ref, message, relativeTime, hash };
-    })
-    .filter((entry) => entry.ref);
-}
-
-export async function countStashFiles<Refs>(directory: string, refs?: Refs) {
-  const { git } = await createRepositoryGitContext(directory);
-  const uniqueRefs = Array.from(new Set((Array.isArray(refs) ? refs : []).map((ref) => String(ref || '').trim()).filter(Boolean)));
-  const counts: Record<string, number> = {};
-  const concurrency = 4;
-  let cursor = 0;
-
-  const worker = async () => {
-    while (cursor < uniqueRefs.length) {
-      const ref = uniqueRefs[cursor++];
-      if (!ref) continue;
-      try {
-        const names = await git.raw(['stash', 'show', '--include-untracked', '--name-only', ref]);
-        counts[ref] = String(names || '').split('\n').map((line) => line.trim()).filter(Boolean).length;
-      } catch {
-        counts[ref] = 0;
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(concurrency, uniqueRefs.length) }, () => worker()));
-  return counts;
-}
 export async function stashPush(directory: string, options: { message?: unknown; paths?: unknown } = {}) {
   const { git } = await createRepositoryGitContext(directory);
   const message = isPrimitiveString(options.message) && options.message.trim()
@@ -3863,33 +3639,6 @@ export async function stashPush(directory: string, options: { message?: unknown;
   };
 }
 
-export async function stashApply(directory: string, options: { ref?: unknown } = {}) {
-  const { git } = await createRepositoryGitContext(directory);
-  const ref = isPrimitiveString(options.ref) && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await git.raw(['stash', 'apply', '--index', ref]).catch(async () => {
-    await git.raw(['stash', 'apply', ref]);
-  });
-  return { success: true, ref };
-}
-
-export async function stashDrop(directory: string, options: { ref?: unknown } = {}) {
-  const { git } = await createRepositoryGitContext(directory);
-  const ref = isPrimitiveString(options.ref) && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await git.raw(['stash', 'drop', ref]);
-  return { success: true, ref };
-}
-
-export async function stashPop(directory: string, options: { ref?: unknown } = {}) {
-  const ref = isPrimitiveString(options.ref) && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await stashApply(directory, { ref });
-  await stashDrop(directory, { ref });
-  return { success: true, ref };
-}
-
-async function _stageFile(directory: string, filePath: string) {
-  await stageFiles(directory, [filePath]);
-}
-
 export async function stageFiles<Paths>(directory: string, paths: Paths) {
   if (!directory) {
     throw new Error('directory and path are required for stageFile');
@@ -3902,13 +3651,13 @@ export async function stageFiles<Paths>(directory: string, paths: Paths) {
   validateRepositoryFilePaths(normalizeDirectoryPath(directory), filePaths);
 
   await withGitIndexMutationQueue(directory, async () => {
-    const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
+    const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
     const repoPaths = Array.from(new Set(await Promise.all(filePaths.map(async (filePath) => {
-      const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot, { acceptUntrackedDirectory: true });
+      const fileContext = await resolveGitFileContext(directoryPath, filePath, repoRoot, { acceptUntrackedDirectory: true });
       return fileContext.repoPath;
     }))));
     validateRepositoryFilePaths(repoRoot, repoPaths);
-    await git.raw(['add', '--', ...repoPaths]).catch(async (error) => {
+    await git.raw(['add', '--', ...repoPaths.map(literalPathspec)]).catch(async (error) => {
       const gitErrorText = parseGitErrorText(error);
       const isPathspecError = gitErrorText.includes('pathspec') && gitErrorText.includes('did not match any files');
       if (!isPathspecError) {
@@ -3916,7 +3665,7 @@ export async function stageFiles<Paths>(directory: string, paths: Paths) {
       }
 
       for (const repoPath of repoPaths) {
-        await git.raw(['add', '--', repoPath]).catch((perPathError) => {
+        await git.raw(['add', '--', literalPathspec(repoPath)]).catch((perPathError) => {
           const perPathText = parseGitErrorText(perPathError);
           const perPathIsPathspecError =
             perPathText.includes('pathspec') && perPathText.includes('did not match any files');
@@ -3927,10 +3676,6 @@ export async function stageFiles<Paths>(directory: string, paths: Paths) {
       }
     });
   });
-}
-
-async function _unstageFile(directory: string, filePath: string) {
-  await unstageFiles(directory, [filePath]);
 }
 
 export async function unstageFiles<Paths>(directory: string, paths: Paths) {
@@ -3945,21 +3690,21 @@ export async function unstageFiles<Paths>(directory: string, paths: Paths) {
   validateRepositoryFilePaths(normalizeDirectoryPath(directory), filePaths);
 
   await withGitIndexMutationQueue(directory, async () => {
-    const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
+    const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
     const repoPaths = Array.from(new Set(await Promise.all(filePaths.map(async (filePath) => {
-      const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
+      const fileContext = await resolveGitFileContext(directoryPath, filePath, repoRoot);
       return fileContext.repoPath;
     }))));
     validateRepositoryFilePaths(repoRoot, repoPaths);
-    await git.raw(['restore', '--staged', '--', ...repoPaths]).catch(async () => {
-      await git.raw(['reset', 'HEAD', '--', ...repoPaths]);
+    await git.raw(['restore', '--staged', '--', ...repoPaths.map(literalPathspec)]).catch(async () => {
+      await git.raw(['reset', 'HEAD', '--', ...repoPaths.map(literalPathspec)]);
     });
   });
 }
 
 export async function commit(directory: string, message: string, options: { files?: unknown; stageFiles?: unknown; addAll?: unknown } = {}) {
   return withGitIndexMutationQueue(directory, async () => {
-    const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
+    const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
     const [localUserName, localUserEmail] = await Promise.all([
       git.getConfig('user.name', 'local').catch(() => null),
       git.getConfig('user.email', 'local').catch(() => null),
@@ -3973,17 +3718,21 @@ export async function commit(directory: string, message: string, options: { file
         throw new Error('No Git author is configured. Choose an identity for this repository, or set user.name and user.email on this computer.');
       }
     }
-    let temporarilyUnstagedFiles: string[] = [];
+    let temporarilyUnstagedEntries: IndexEntrySnapshot | null = null;
+    const feedGit = async (args: string[], input: string) => {
+      const result = await runGitCommand(repoRoot, args, { input });
+      if (!result.success) throw new Error(result.message || `git ${args[0]} failed`);
+    };
 
     try {
       const requestedFiles = Array.isArray(options.files)
         ? options.files
-          .map((value) => String(value || '').trim())
+          .map((value) => String(value || ''))
           .filter(Boolean)
         : [];
       const requestedStageFiles = Array.isArray(options.stageFiles)
         ? options.stageFiles
-          .map((value) => String(value || '').trim())
+          .map((value) => String(value || ''))
           .filter(Boolean)
         : null;
       let filesToCommit: string[] = [];
@@ -3993,18 +3742,18 @@ export async function commit(directory: string, message: string, options: { file
         await git.add('.');
       } else if (requestedFiles.length > 0) {
         filesToCommit = Array.from(new Set(await Promise.all(requestedFiles.map(async (filePath) => {
-          const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot, { acceptUntrackedDirectory: true });
+          const fileContext = await resolveGitFileContext(directoryPath, filePath, repoRoot, { acceptUntrackedDirectory: true });
           return fileContext.repoPath;
         }))));
 
         const stageFilesToCommit = requestedStageFiles
           ? Array.from(new Set(await Promise.all(requestedStageFiles.map(async (filePath) => {
-            const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
+            const fileContext = await resolveGitFileContext(directoryPath, filePath, repoRoot);
             return fileContext.repoPath;
           }))))
           : null;
 
-        const status = await git.status();
+        const status = await readPorcelainStatus(git);
         const fileStatusByPath = new Map(status.files.map((file) => [file.path, file]));
         filesToCommit = expandDirectoryEntries(filesToCommit, status.files.map((file) => file.path));
 
@@ -4015,15 +3764,17 @@ export async function commit(directory: string, message: string, options: { file
         if (requestedStageFiles) {
           commitFromIndexOnly = true;
           const selectedFileSet = new Set(filesToCommit);
-          temporarilyUnstagedFiles = status.files
+          const otherStagedPaths = Array.from(new Set(status.files
             .filter((file) => {
               const indexStatus = (file.index || '').trim();
               return indexStatus && indexStatus !== '?' && !selectedFileSet.has(file.path);
             })
-            .map((file) => file.path);
+            .flatMap((file) => (file.from ? [file.path, file.from] : [file.path]))
+            .filter((repoPath) => !selectedFileSet.has(repoPath))));
 
-          if (temporarilyUnstagedFiles.length > 0) {
-            await git.raw(['restore', '--staged', '--', ...temporarilyUnstagedFiles]);
+          if (otherStagedPaths.length > 0) {
+            temporarilyUnstagedEntries = await readIndexEntries(git, otherStagedPaths);
+            await unstageIndexEntries(git, feedGit, temporarilyUnstagedEntries);
           }
         }
 
@@ -4040,30 +3791,19 @@ export async function commit(directory: string, message: string, options: { file
           });
 
         if (filesNeedingAdd.length > 0) {
-          await git.raw(['add', '--', ...filesNeedingAdd]);
+          await git.raw(['add', '--', ...filesNeedingAdd.map(literalPathspec)]);
         }
       }
 
       const commitArgs =
         !commitFromIndexOnly && !options.addAll && filesToCommit.length > 0
-          ? filesToCommit
+          ? filesToCommit.map(literalPathspec)
           : undefined;
 
-      let result;
-      try {
-        result = await git.commit(message, commitArgs);
-      } catch (error) {
-        const gitErrorText = parseGitErrorText(error);
-        const isPathspecError = gitErrorText.includes('pathspec') && gitErrorText.includes('did not match any files');
-        if (!isPathspecError || !commitArgs || commitArgs.length === 0) {
-          throw error;
-        }
+      const result = await git.commit(message, commitArgs);
 
-        result = await git.commit(message);
-      }
-
-      if (temporarilyUnstagedFiles.length > 0) {
-        await git.raw(['add', '--', ...temporarilyUnstagedFiles]).catch((restoreError) => {
+      if (temporarilyUnstagedEntries) {
+        await restoreIndexEntries(feedGit, temporarilyUnstagedEntries).catch((restoreError) => {
           console.error('Failed to restore temporarily unstaged files:', restoreError);
         });
       }
@@ -4075,8 +3815,8 @@ export async function commit(directory: string, message: string, options: { file
         summary: result.summary
       };
     } catch (error) {
-      if (temporarilyUnstagedFiles.length > 0) {
-        await git.raw(['add', '--', ...temporarilyUnstagedFiles]).catch((restoreError) => {
+      if (temporarilyUnstagedEntries) {
+        await restoreIndexEntries(feedGit, temporarilyUnstagedEntries).catch((restoreError) => {
           console.error('Failed to restore temporarily unstaged files after commit failure:', restoreError);
         });
       }
@@ -4133,15 +3873,11 @@ export async function getUnpushedBranchCounts(directory: string, branchNames: st
     .slice(0, 5);
   if (requested.length === 0) return { counts: {} };
 
-  const local = new Set((await git.branchLocal()).all);
+  const candidates = await unpushedCountCandidates(git);
   const counts: Record<string, number> = {};
   await Promise.all(requested.map(async (branch) => {
-    if (!local.has(branch)) return;
-    const upstream = await git.raw(['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`])
-      .then((value) => value.trim())
-      .catch(() => '');
-    if (!upstream) return;
-    const count = await git.raw(['rev-list', '--count', `${upstream}..${branch}`])
+    if (!candidates.has(branch) || branch.startsWith('-')) return;
+    const count = await git.raw(['rev-list', '--count', `${branch}@{upstream}..${branch}`])
       .then((value) => Number.parseInt(value.trim(), 10))
       .catch(() => 0);
     if (Number.isFinite(count) && count > 0) counts[branch] = count;
@@ -4178,12 +3914,12 @@ async function getRemoteDefaultBranches(git: SimpleGit) {
 const REMOTE_HEADS_TTL_MS = 30_000;
 const remoteHeadsCache = new Map<string, { at: number; localKey: string; heads: Promise<Set<string>> }>();
 
-const readRemoteHeads = (git: SimpleGit, directory: string, remote: RemoteWithRefs, localRefs: string[]) => {
+const readRemoteHeads = (directory: string, remote: RemoteWithRefs, localRefs: string[]) => {
   const key = `${directory}\0${remote.name}\0${remote.refs?.fetch ?? ''}`;
   const localKey = localRefs.join('\n');
   const cached = remoteHeadsCache.get(key);
   if (cached && cached.localKey === localKey && Date.now() - cached.at < REMOTE_HEADS_TTL_MS) return cached.heads;
-  const heads = git.raw(['ls-remote', '--heads', '--', remote.name]).then((output) => {
+  const heads = createGit(directory, { network: true }).then((git) => git.raw(['ls-remote', '--heads', '--', remote.name])).then((output) => {
     const names = new Set<string>();
     for (const line of output.trim().split('\n')) {
       if (line.includes('\trefs/heads/')) names.add((line.split('\t')[1] ?? '').replace('refs/heads/', ''));
@@ -4206,7 +3942,7 @@ async function filterActiveRemoteBranches(git: SimpleGit, directory: string, rem
     await Promise.all(remotes.map(async (remote) => {
       try {
         const localRefs = remoteBranches.filter((branch) => branch.startsWith(`remotes/${remote.name}/`));
-        branchesByRemote.set(remote.name, await readRemoteHeads(git, directory, remote, localRefs));
+        branchesByRemote.set(remote.name, await readRemoteHeads(directory, remote, localRefs));
       } catch {
         unreachableRemotes.add(remote.name);
       }
@@ -4260,7 +3996,7 @@ const gitRefExists = async (git: SimpleGit, ref: string) => {
   }
 };
 
-const resolveBranchCheckoutTarget = async (git: SimpleGit, branchName: string) => {
+const resolveBranchCheckoutTarget = async (git: SimpleGit, repoRoot: string, branchName: string) => {
   const requested = String(branchName || '').trim();
   if (!requested) {
     throw new Error('Branch name is required');
@@ -4286,7 +4022,7 @@ const resolveBranchCheckoutTarget = async (git: SimpleGit, branchName: string) =
 
   if (!(await gitRefExists(git, `refs/remotes/${remoteRef}`))) {
     try {
-      await git.fetch(remote.name, localBranch);
+      await (await createGit(repoRoot, { network: true })).fetch(remote.name, localBranch);
     } catch (error) {
       throw new Error(`Failed to fetch ${localBranch} from ${remote.name}: ${errorField(error, 'message') || error}`);
     }
@@ -4300,15 +4036,14 @@ const resolveBranchCheckoutTarget = async (git: SimpleGit, branchName: string) =
 };
 
 export async function checkoutBranch(directory: string, branchName: string) {
-  const { git } = await createRepositoryGitContext(directory);
+  const { git, repoRoot } = await createRepositoryGitContext(directory);
 
   try {
-    const target = await resolveBranchCheckoutTarget(git, branchName);
-    if (target.remoteRef) {
-      await git.raw(['checkout', '-b', target.branch, '--track', target.remoteRef]);
-    } else {
-      await git.checkout(target.branch);
-    }
+    const target = await resolveBranchCheckoutTarget(git, repoRoot, branchName);
+    if (target.branch.startsWith('-')) throw new Error(`Invalid branch name: ${target.branch}`);
+    await git.raw(target.remoteRef
+      ? ['checkout', '-b', target.branch, '--track', target.remoteRef]
+      : ['checkout', target.branch, '--']);
     return { success: true, branch: target.branch };
   } catch (error) {
     console.error('Failed to checkout branch:', error);
@@ -4330,6 +4065,11 @@ export async function checkoutCommit(directory: string, hash: string) {
   }
 }
 
+const readConflictResult = async (git: SimpleGit) => {
+  const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
+  return { success: false, conflict: true, conflictFiles: status.conflicted || [] };
+};
+
 export async function cherryPick(directory: string, hash: string) {
   if (!isValidCommitHash(hash)) {
     throw new Error('Invalid commit hash');
@@ -4345,12 +4085,7 @@ export async function cherryPick(directory: string, hash: string) {
       errorMessage.includes('patch does not apply');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || [],
-      };
+      return readConflictResult(git);
     }
 
     console.error('Failed to cherry-pick:', error);
@@ -4373,12 +4108,7 @@ export async function revertCommit(directory: string, hash: string) {
       errorMessage.includes('revert failed');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || [],
-      };
+      return readConflictResult(git);
     }
 
     console.error('Failed to revert commit:', error);
@@ -4413,12 +4143,8 @@ const resolveWorktreeListingDirectory = async (directoryPath: string) => {
   try {
     const directoryGit = await createGit(directoryPath);
     return await resolveGitRepositoryRoot(directoryPath, directoryGit);
-  } catch (error) {
-    const probe = await runGitCommand(directoryPath, ['rev-parse', '--git-dir']);
-    if (probe.success) {
-      return directoryPath;
-    }
-    throw error;
+  } catch {
+    return (await probeRepository(directoryPath, { failOnGitError: true })).isRepository ? directoryPath : null;
   }
 };
 
@@ -4429,38 +4155,34 @@ export async function getWorktrees(directory: string) {
     return [];
   }
   await assertLinkedRepositoryReachable(directoryPath);
-  try {
-    const listingDirectory = await resolveWorktreeListingDirectory(directoryPath);
-    const entries = await listWorktreeEntries(listingDirectory);
-    const [titles, pins, commonDirectory] = await Promise.all([
-      readBranchTitles(listingDirectory),
-      readBranchPins(listingDirectory),
-      runGitCommandOrThrow(listingDirectory, ['rev-parse', '--git-common-dir'], 'Failed to read the repository'),
-    ]);
-    const rows = entries
-      .filter((entry) => entry.bare !== true)
-      .map((entry) => {
-        const title = entry.branch ? titles.get(entry.branch) : undefined;
-        const pin = entry.branch ? pins.get(entry.branch) : undefined;
-        return {
-          head: entry.head || '',
-          name: path.basename(entry.worktree || ''),
-          branch: entry.branch || '',
-          path: entry.worktree,
-          prunable: entry.prunable === true,
-          title: title || undefined,
-          pinnedAt: pin?.pinnedAt,
-          pinList: pin?.list,
-        };
-      });
-    return await flagIntegrateCheckouts(listingDirectory, commonDirectory.stdout, rows, () => integration.resumeFinishing(listingDirectory));
-  } catch (error) {
-    if (isNotGitRepositoryError(error)) {
-      await assertRepositoryReachable(directoryPath);
-      return [];
-    }
-    throw error;
-  }
+  const listingDirectory = await resolveWorktreeListingDirectory(directoryPath);
+  if (listingDirectory === null) return [];
+
+  const entries = await listWorktreeEntries(listingDirectory);
+  const [titles, pins, commonDirectory] = await Promise.all([
+    readBranchTitles(listingDirectory),
+    readBranchPins(listingDirectory),
+    runGitCommandOrThrow(listingDirectory, ['rev-parse', '--git-common-dir'], 'Failed to read the repository'),
+  ]);
+  const listed = entries.filter((entry) => entry.bare !== true);
+  const ownBranches = await readWorktreeOwnBranches(listed, runGitCommand);
+  const rows = listed
+    .map((entry, index) => {
+      const ownBranch = ownBranches[index];
+      const title = ownBranch ? titles.get(ownBranch) : undefined;
+      const pin = ownBranch ? pins.get(ownBranch) : undefined;
+      return {
+        head: entry.head || '',
+        name: path.basename(entry.worktree || ''),
+        branch: entry.branch || '',
+        path: entry.worktree,
+        prunable: entry.prunable === true,
+        title: title || undefined,
+        pinnedAt: pin?.pinnedAt,
+        pinList: pin?.list,
+      };
+    });
+  return flagIntegrateCheckouts(listingDirectory, commonDirectory.stdout, rows, () => integration.resumeFinishing(listingDirectory));
 }
 
 const TASK_TITLE_MAX_LENGTH = 120;
@@ -4473,9 +4195,7 @@ export const toTaskTitle = (description: string | undefined) => {
 
 const readBranchTitles = async (repositoryDirectory: string) => {
   const titles = new Map<string, string>();
-  const result = await runGitCommand(repositoryDirectory, ['config', '-z', '--get-regexp', BRANCH_TITLE_KEY_PATTERN]);
-  if (!result.success) return titles;
-  for (const record of String(result.stdout || '').split('\0')) {
+  for (const record of await readBranchConfigRecords(repositoryDirectory, BRANCH_TITLE_KEY_PATTERN, runGitCommand)) {
     const newline = record.indexOf('\n');
     if (newline <= 0) continue;
     const branch = record.slice('branch.'.length, newline - '.description'.length);
@@ -4490,9 +4210,7 @@ const BRANCH_PIN_KEY_SUFFIX = '.openchamberpinned';
 
 const readBranchPins = async (repositoryDirectory: string) => {
   const pins = new Map<string, NonNullable<ReturnType<typeof parseBranchPin>>>();
-  const result = await runGitCommand(repositoryDirectory, ['config', '-z', '--get-regexp', BRANCH_PIN_KEY_PATTERN]);
-  if (!result.success) return pins;
-  for (const record of String(result.stdout || '').split('\0')) {
+  for (const record of await readBranchConfigRecords(repositoryDirectory, BRANCH_PIN_KEY_PATTERN, runGitCommand)) {
     const newline = record.indexOf('\n');
     if (newline <= 0) continue;
     const branch = record.slice('branch.'.length, newline - BRANCH_PIN_KEY_SUFFIX.length);
@@ -4522,14 +4240,13 @@ export async function setWorktreePinned(directory: string, pinned: boolean, list
     error.status = 404;
     throw error;
   }
-  const head = await runGitCommandOrThrow(directoryPath, ['symbolic-ref', '--quiet', '--short', 'HEAD'], 'The worktree is not on a branch')
-    .catch((cause) => {
-      const error: Error & { status?: number } = new Error('The worktree is not on a branch, so it cannot be pinned');
-      error.status = 409;
-      error.cause = cause;
-      throw error;
-    });
-  const branch = String(head.stdout || '').trim();
+  const head = await runGitCommand(directoryPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  const branch = head.success ? String(head.stdout || '').trim() : await readBranchAfterRebaseOrBisect(directoryPath, runGitCommand);
+  if (!branch) {
+    const error: Error & { status?: number } = new Error('The worktree is not on a branch, so it cannot be pinned');
+    error.status = 409;
+    throw error;
+  }
   const key = `branch.${branch}.openchamberPinned`;
   const current = parseBranchPin(await readGitConfigValue(directoryPath, key));
   const next = pinned ? [String(current?.pinnedAt ?? now), ...(list ? [list] : [])].join(' ') : '';
@@ -4808,7 +4525,6 @@ export async function validateWorktreeCreate(directory: string, input: WorktreeC
     const ensureRemoteName = String(input?.ensureRemoteName || '').trim();
     const ensureRemoteUrl = String(input?.ensureRemoteUrl || '').trim();
     const contributorFork = input?.contributorFork === true;
-    const _requestedExistingBranch = String(input?.existingBranch || '').trim();
     let remoteCollision = false;
     if (contributorFork && ensureRemoteName && ensureRemoteUrl) {
       const existingRemote = await captureRemoteUrl(context.primaryWorktree, ensureRemoteName);
@@ -4869,7 +4585,7 @@ export async function validateWorktreeCreate(directory: string, input: WorktreeC
 
       const parsedRemoteRef = await resolveRemoteBranchRef(context.primaryWorktree, startRef);
       if (startRef && startRef !== 'HEAD') {
-        if (parsedRemoteRef && ensureRemoteName && ensureRemoteUrl && ensureRemoteName === parsedRemoteRef.remote) {
+        if (!input[RESOLVED_WORKTREE_START_COMMIT] && parsedRemoteRef && ensureRemoteName && ensureRemoteUrl && ensureRemoteName === parsedRemoteRef.remote) {
           const remoteCheck = await checkLocalRemoteBranchExists(
             context.primaryWorktree,
             parsedRemoteRef.remote,
@@ -4881,7 +4597,7 @@ export async function validateWorktreeCreate(directory: string, input: WorktreeC
               message: `Remote branch is not available locally: ${parsedRemoteRef.remoteRef}`,
             });
           }
-        } else if (parsedRemoteRef) {
+        } else if (!input[RESOLVED_WORKTREE_START_COMMIT] && parsedRemoteRef) {
           const remoteCheck = await ensureLocalRemoteBranchRef(
             context.primaryWorktree,
             parsedRemoteRef.remote,
@@ -4894,7 +4610,7 @@ export async function validateWorktreeCreate(directory: string, input: WorktreeC
             });
           }
         } else {
-          const startRefExists = await runGitCommand(context.primaryWorktree, ['rev-parse', '--verify', '--quiet', startRef]);
+          const startRefExists = await runGitCommand(context.primaryWorktree, ['rev-parse', '--verify', '--quiet', input[RESOLVED_WORKTREE_START_COMMIT] ? `${input[RESOLVED_WORKTREE_START_COMMIT]}^{commit}` : startRef]);
           if (!startRefExists.success) {
             errors.push({
               code: 'start_ref_not_found',
@@ -5068,7 +4784,7 @@ const branchNameClashesWithExistingRef = async (primaryWorktree: string, branchN
 const readFailedWorktreeSetup = async (primaryWorktree: string, directory: string, bootstrapStore?: BootstrapStore) => {
   if (await canonicalPath(directory) === await canonicalPath(primaryWorktree)) return null;
   if (await hasActiveWorktreeBootstrap(directory)) return null;
-  const state = await getWorktreeBootstrapStatus(directory, { bootstrapStore });
+  const state = await getWorktreeBootstrapStatus(directory, { bootstrapStore, recover: false });
   return state.status === WORKTREE_BOOTSTRAP_FAILED ? state : null;
 };
 
@@ -5160,10 +4876,9 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
       throw new Error(`Branch is already checked out in ${inUse.worktree}`);
     }
 
+    const checkoutStart = input[RESOLVED_WORKTREE_START_COMMIT] ? `${input[RESOLVED_WORKTREE_START_COMMIT]}^{commit}` : startRef;
     worktreeAddArgs.push('-b', localBranch, candidate.directory);
-    if (startRef && startRef !== 'HEAD') {
-      worktreeAddArgs.push(startRef);
-    }
+    if (checkoutStart !== 'HEAD') worktreeAddArgs.push(checkoutStart);
 
     const parsedRemoteStartRef = await resolveRemoteBranchRef(context.primaryWorktree, startRef);
     if (parsedRemoteStartRef) {
@@ -5175,7 +4890,7 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
       };
       checkoutRemoteName = parsedRemoteStartRef.remote;
     }
-    branchStart = { start: startRef && startRef !== 'HEAD' ? startRef : 'HEAD', noTrack: Boolean(parsedRemoteStartRef) };
+    branchStart = { start: checkoutStart, noTrack: Boolean(parsedRemoteStartRef) };
   }
 
   if (mode === 'existing' && ensureRemoteName && ensureRemoteUrl) {
@@ -5294,8 +5009,7 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
     populated: Boolean(createCommand),
   });
 
-  const headResult = await runGitCommand(candidate.directory, ['rev-parse', 'HEAD']);
-  const head = String(headResult.stdout || '').trim();
+  const head = String((await runGitCommand(candidate.directory, ['rev-parse', 'HEAD'])).stdout || '').trim();
 
   const result: WorktreeCreateResult = {
     head,
@@ -5304,6 +5018,7 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
     path: candidate.directory,
     directoryCreated: true,
     bootstrapStatus,
+    branchCreated: mode === 'new' || createdLocalBranch,
   };
   if (provenanceRecord) result.provenance = contributorProvenanceResult(provenanceRecord.revision);
   return result;
@@ -5332,6 +5047,8 @@ async function attachGitWorktreeToCandidate(context: WorktreeProjectContext, can
   });
 }
 
+const SOURCE_BRANCH_FETCH_TIMEOUT_MS = 30_000;
+
 const fetchRemoteBranchRef = async (primaryWorktree: string, remoteName: string, branchName: string) => {
   const remote = String(remoteName || '').trim();
   const branch = String(branchName || '').trim();
@@ -5340,11 +5057,9 @@ const fetchRemoteBranchRef = async (primaryWorktree: string, remoteName: string,
   }
 
   const refspec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
-  await runGitCommandOrThrow(
-    primaryWorktree,
-    ['fetch', '--', remote, refspec],
-    `Failed to fetch ${remote}/${branch}`
-  );
+  const result = await runGitCommand(primaryWorktree, ['fetch', '--', remote, refspec], { network: true, timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
+  if (result.timedOut) throw new Error(`Fetching ${remote}/${branch} did not finish within ${SOURCE_BRANCH_FETCH_TIMEOUT_MS / 1000} seconds`);
+  if (!result.success) throw new Error(result.message || `Failed to fetch ${remote}/${branch}`);
 };
 
 const isAncestorRef = async (cwd: string, ancestor: string, descendant: string) => {
@@ -5396,7 +5111,7 @@ const preparePublishedLocalBranchSource = async (context: WorktreeProjectContext
 };
 
 const prepareWorktreeCreateSource = async (context: WorktreeProjectContext, input: WorktreeCreateInput = {}) => {
-  if (input?.mode === 'existing') {
+  if (input?.mode === 'existing' || input?.[RESOLVED_WORKTREE_START_COMMIT]) {
     return { input, sourceFetchFailed: false };
   }
 
@@ -5512,7 +5227,7 @@ export async function createWorktree(directory: string, input: WorktreeCreateInp
         candidate.directory,
         WORKTREE_BOOTSTRAP_FAILED,
         WORKTREE_BOOTSTRAP_PHASE_DIRECTORY_CREATED,
-        worktreeBootstrapFailureMessage(failureCode)
+        worktreeBootstrapFailureMessage(failureCode, false)
           ?? 'Worktree creation failed. Inspect the checkout and repair it before use.',
         undefined,
         failureCode,
@@ -5553,37 +5268,39 @@ const bootstrapFailureCode = <Failure>(error: Failure, pathLengthFailure: boolea
   return knownWorktreeBootstrapFailureCode(errorField(error, 'code')) ?? 'UNKNOWN';
 };
 
-const inspectWorktreeBootstrapRecovery = async (directory: string) => {
-  const attached = await runGitCommand(directory, ['rev-parse', '--is-inside-work-tree']);
-  if (!attached.success || String(attached.stdout || '').trim() !== 'true') {
-    return createWorktreeBootstrapState(
-      WORKTREE_BOOTSTRAP_FAILED,
-      WORKTREE_BOOTSTRAP_PHASE_DIRECTORY_CREATED,
-      WORKTREE_BOOTSTRAP_RECOVERY_ERROR,
-      undefined,
-      'OUTCOME_UNKNOWN',
-    );
-  }
-  const head = await runGitCommand(directory, ['rev-parse', '--verify', 'HEAD']);
-  const indexMatchesHead = await runGitCommand(directory, ['diff', '--cached', '--quiet', 'HEAD', '--']);
-  const deleted = await runGitCommand(directory, ['ls-files', '--deleted', '-z']);
-  const checkoutPopulated = head.success && String(head.stdout || '').trim()
-    && indexMatchesHead.success && deleted.success && !String(deleted.stdout || '');
-  return createWorktreeBootstrapState(
-    WORKTREE_BOOTSTRAP_FAILED,
-    checkoutPopulated ? WORKTREE_BOOTSTRAP_PHASE_GIT_READY : WORKTREE_BOOTSTRAP_PHASE_DIRECTORY_CREATED,
-    WORKTREE_BOOTSTRAP_RECOVERY_ERROR,
-    undefined,
-    'OUTCOME_UNKNOWN',
-  );
-};
+const worktreeRecoveryDeps = (disposeInstance?: WorktreeRemovalInput['disposeInstance']) => ({
+  buildGitEnv,
+  runGitCommand,
+  toCanonicalBootstrapStateKey,
+  gitProbeTimeoutMs: GIT_PROBE_TIMEOUT_MS,
+  worktreeBootstrapState,
+  hasActiveWorktreeBootstrap,
+  isRolledBackAttemptFailure,
+  createReadyState: () => createWorktreeBootstrapState(WORKTREE_BOOTSTRAP_READY, WORKTREE_BOOTSTRAP_PHASE_SETUP_READY, null),
+  disposeInstance,
+  hasPendingWorktreeSetup: async (primaryDirectory: string) => Boolean(await readProjectStartCommandStrict(primaryDirectory)),
+});
+
+const inspectWorktreeBootstrapRecovery = async (directory: string) => createWorktreeBootstrapState(
+  WORKTREE_BOOTSTRAP_FAILED,
+  await inspectWorktreeCheckoutPhase(directory, worktreeRecoveryDeps()),
+  WORKTREE_BOOTSTRAP_RECOVERY_ERROR,
+  undefined,
+  'OUTCOME_UNKNOWN',
+);
 
 const notBootstrappedHere = () => createWorktreeBootstrapState(
   WORKTREE_BOOTSTRAP_READY,
   WORKTREE_BOOTSTRAP_PHASE_SETUP_READY,
 );
 
-const adoptPersistedBootstrapState = async (key: string, persisted: WorktreeBootstrapState, bootstrapStore: BootstrapStore) => {
+const adoptPersistedBootstrapState = async (
+  key: string,
+  persisted: WorktreeBootstrapState,
+  bootstrapStore: BootstrapStore,
+  disposeInstance?: WorktreeRemovalInput['disposeInstance'],
+  recover = true,
+) => {
   const current = worktreeBootstrapState.get(key);
   if (persisted.status === WORKTREE_BOOTSTRAP_FAILED && isRolledBackAttemptFailure(current)) {
     return current ?? persisted;
@@ -5594,7 +5311,9 @@ const adoptPersistedBootstrapState = async (key: string, persisted: WorktreeBoot
       && await forgetMissingWorktreeFailure(key, bootstrapStore)) {
       return worktreeBootstrapState.get(key) ?? notBootstrappedHere();
     }
-    return persisted;
+    return recover
+      ? recoverRepairedWorktreeFailure(key, persisted, bootstrapStore, worktreeRecoveryDeps(disposeInstance))
+      : persisted;
   }
   const blocker = await inspectWorktreeBootstrapRecovery(key);
   worktreeBootstrapState.set(key, blocker);
@@ -5602,7 +5321,7 @@ const adoptPersistedBootstrapState = async (key: string, persisted: WorktreeBoot
   return blocker;
 };
 
-export async function getWorktreeBootstrapStatus(directory: string, { bootstrapStore }: BootstrapOptions = {}) {
+export async function getWorktreeBootstrapStatus(directory: string, { bootstrapStore, disposeInstance, recover = true }: BootstrapOptions = {}) {
   const key = await toCanonicalBootstrapStateKey(directory);
   if (!key) {
     throw new Error('Worktree directory is required');
@@ -5617,7 +5336,7 @@ export async function getWorktreeBootstrapStatus(directory: string, { bootstrapS
         }
         return worktreeBootstrapState.get(key) ?? notBootstrappedHere();
       }
-      return await adoptPersistedBootstrapState(key, persisted, bootstrapStore);
+      return await adoptPersistedBootstrapState(key, persisted, bootstrapStore, disposeInstance, recover);
     } catch {
       const current = worktreeBootstrapState.get(key);
       if (current && isRolledBackAttemptFailure(current)) return current;
@@ -5634,7 +5353,7 @@ export async function getWorktreeBootstrapStatus(directory: string, { bootstrapS
 
 const worktreeBootstrapGateLoads = new Map<string, Promise<void>>();
 
-export async function getWorktreeBootstrapGateStatus(directory: string, { bootstrapStore }: BootstrapOptions = {}) {
+export async function getWorktreeBootstrapGateStatus(directory: string, { bootstrapStore, disposeInstance }: BootstrapOptions = {}) {
   const key = await toCanonicalBootstrapStateKey(directory);
   if (!key) {
     throw new Error('Worktree directory is required');
@@ -5646,7 +5365,7 @@ export async function getWorktreeBootstrapGateStatus(directory: string, { bootst
         try {
           const persisted = await bootstrapStore.read(key);
           if (persisted && !worktreeBootstrapState.has(key)) {
-            await adoptPersistedBootstrapState(key, persisted, bootstrapStore);
+            await adoptPersistedBootstrapState(key, persisted, bootstrapStore, disposeInstance);
           }
         } catch (error) {
           if (errorField(error, 'code') === DIRECTORY_UNREACHABLE) worktreeBootstrapGateLoads.delete(key);
@@ -5667,7 +5386,9 @@ export async function getWorktreeBootstrapGateStatus(directory: string, { bootst
     }
     return worktreeBootstrapState.get(key) ?? notBootstrappedHere();
   }
-  return current ?? notBootstrappedHere();
+  return current
+    ? recoverRepairedWorktreeFailure(key, current, bootstrapStore, worktreeRecoveryDeps(disposeInstance))
+    : notBootstrappedHere();
 }
 
 export async function completeWorktreeCheckoutHydration(directory: string, { bootstrapStore, disposeInstance }: BootstrapOptions & Pick<WorktreeRemovalInput, 'disposeInstance'> = {}) {
@@ -5732,7 +5453,7 @@ const trackWorktreeRemoval = (canonicalDirectory: string) => {
 
 export async function waitForWorktreeRemoval(directory: string) {
   if (worktreeRemovalsInProgress.size === 0) return;
-  const key = toBootstrapStateKey(directory);
+  const key = toResolvedDirectoryKey(directory);
   if (!key) return;
   const target = await canonicalPathOfExistingAncestor(key);
   const pending = [...worktreeRemovalsInProgress]
@@ -5740,12 +5461,6 @@ export async function waitForWorktreeRemoval(directory: string) {
     .map((removal) => removal.settled);
   await Promise.all(pending);
 }
-
-const WORKTREE_BUSY_RETRY_DELAYS_MS = [250, 500, 1000, 2000];
-const WORKTREE_BUSY_MESSAGE = 'The worktree folder is still in use by another process (a running session, terminal or editor). Stop it and try again.';
-
-const isWorktreeBusyError = <Text>(text: Text) => process.platform === 'win32'
-  && /Permission denied|EBUSY|EPERM|resource busy|being used by another process/i.test(String(text || ''));
 
 const removeBusyDirectory = async (targetDirectory: string) => {
   try {
@@ -5913,36 +5628,14 @@ const replaceWorktreeGitDirectoryLink = async (primaryWorktree: string, worktree
   };
 };
 
-const removeGitWorktreeWhenFree = async (primaryWorktree: string, worktreePath: string, targetCanonical: string, releaseInstance: () => Promise<void>, overrideLock = false) => {
-  const removeArgs = ['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', ...(overrideLock ? ['--force'] : []), worktreePath];
-  for (let attempt = 0; ; attempt += 1) {
+const removeGitWorktreeWhenFree = createGitWorktreeRemoval({
+  runGit: runGitCommand,
+  assertReachable: async (primaryWorktree, worktreePath) => {
     await directoryReachability.assertReachable(worktreePath);
     await worktreeRegistry.assertEnumerable(primaryWorktree);
-    const result = await runGitCommand(primaryWorktree, removeArgs);
-    if (result.success) return true;
-    const busy = isWorktreeBusyError(result.message);
-    if (!busy && result.exitCode === 128) {
-      throw new Error(result.message || 'Failed to remove git worktree');
-    }
-    const stillRegistered = await (async () => {
-      for (const entry of await listWorktreeEntries(primaryWorktree)) {
-        if (entry?.worktree && await canonicalPath(entry.worktree) === targetCanonical) return true;
-      }
-      return false;
-    })();
-    if (!stillRegistered) {
-      await releaseInstance();
-      return false;
-    }
-    if (!busy) {
-      throw new Error(result.message || 'Failed to remove git worktree');
-    }
-    const delay = WORKTREE_BUSY_RETRY_DELAYS_MS[attempt];
-    if (delay === undefined) throw new Error(WORKTREE_BUSY_MESSAGE);
-    await releaseInstance();
-    await wait(delay);
-  }
-};
+  },
+  isRegistered: async (primaryWorktree, targetCanonical) => Boolean(await findRegisteredWorktree(primaryWorktree, targetCanonical)),
+});
 
 const WORKTREE_TEARDOWN_TIMEOUT_MS = 5 * 60 * 1000;
 const WORKTREE_TEARDOWN_OUTPUT_MAX_CHARS = 2000;
@@ -6004,9 +5697,7 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
     throw new Error('Cannot remove the primary workspace');
   }
   const worktreeRootCanonical = await canonicalPath(context.worktreeRoot);
-  const legacyWorktreeRootCanonical = context.legacyWorktreeRoot
-    ? await canonicalPath(context.legacyWorktreeRoot)
-    : null;
+  const legacyWorktreeRootCanonical = await canonicalPath(context.legacyWorktreeRoot);
 
   const entries = await listWorktreeEntries(context.primaryWorktree);
   const matchedEntry = await (async () => {
@@ -6023,8 +5714,7 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
   })();
 
   const removeManagedOrphan = async ({ registered }: { registered: boolean }) => {
-    const insideLegacyRoot = legacyWorktreeRootCanonical !== null
-      && targetCanonical !== legacyWorktreeRootCanonical
+    const insideLegacyRoot = targetCanonical !== legacyWorktreeRootCanonical
       && isInsideOrSameDirectory(legacyWorktreeRootCanonical, targetCanonical);
     const insideConfiguredRoot = targetCanonical !== worktreeRootCanonical
       && isInsideOrSameDirectory(worktreeRootCanonical, targetCanonical);
@@ -6039,6 +5729,8 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
   };
 
   if (!matchedEntry?.worktree) {
+    if (input.registeredOnly) throw new Error('Not a registered worktree of this repository');
+    if (input.keepUncommittedChanges && await checkPathExists(targetDirectory)) throw new Error('Git does not list this folder as a worktree. Its files were kept.');
     await removeManagedOrphan({ registered: false });
     return true;
   }
@@ -6046,7 +5738,7 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
   await runWorktreeTeardown(matchedEntry.worktree, input?.teardownCommand, input?.isContributorCheckout);
 
   await clearWorktreeBootstrapState(matchedEntry.worktree, bootstrapStore);
-  const createdByCommand = await readWorktreeCreatedByCommand(matchedEntry.worktree);
+  const createdByCommand = await readCreateCommand(await worktreeCreatedByCommandMarkPath(matchedEntry.worktree));
   const settleRemoval = trackWorktreeRemoval(targetCanonical);
   const releaseInstance = () => disposeWorktreeInstanceBestEffort(input?.disposeInstance, matchedEntry.worktree);
   try {
@@ -6054,9 +5746,10 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
 
     const restoreGitDirectoryLink = await replaceWorktreeGitDirectoryLink(context.primaryWorktree, matchedEntry.worktree);
     try {
-      const overrideLock = matchedEntry.locked === true && createdByCommand !== null;
-      const removedByGit = await removeGitWorktreeWhenFree(context.primaryWorktree, matchedEntry.worktree, targetCanonical, releaseInstance, overrideLock);
+      const removedByGit = await removeWithCreateCommandLock(createdByCommand?.markPath, () =>
+        removeGitWorktreeWhenFree(context.primaryWorktree, targetDirectory, targetCanonical, releaseInstance, input.keepUncommittedChanges));
       if (!removedByGit) {
+        if (input.keepUncommittedChanges && await checkPathExists(targetDirectory)) throw new Error('Git left files in the worktree. Its files were kept.');
         await removeManagedOrphan({ registered: true });
       }
       await removeCreateCommandLink(createdByCommand?.link, matchedEntry.worktree);
@@ -6104,34 +5797,18 @@ const SNAPSHOT_IDENTITY_ENV = {
   GIT_COMMITTER_EMAIL: 'snapshot@openchamber.local',
 };
 
-const readWorktreeStateTree = async (worktreeDirectory: string) => {
-  const head = (await runGitCommandOrThrow(worktreeDirectory, ['rev-parse', '--verify', 'HEAD'], 'Worktree has no HEAD commit')).stdout.trim();
-  const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'openchamber-snapshot-'));
-  const env = { ...(await buildGitEnv(worktreeDirectory)), GIT_INDEX_FILE: path.join(tempDir, 'index') };
-  try {
-    for (const args of [['read-tree', head], ['add', '-A']]) {
-      const result = await runGitCommand(worktreeDirectory, args, { env });
-      if (!result.success) throw new Error(result.message || 'Failed to read the worktree state');
-    }
-    const tree = await runGitCommand(worktreeDirectory, ['write-tree'], { env });
-    if (!tree.success) throw new Error(tree.message || 'Failed to read the worktree state');
-    return { head, tree: tree.stdout.trim() };
-  } finally {
-    await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
-  }
-};
+const snapshotCommitEnv = async (directory: string) => ({ ...(await buildGitEnv(directory)), ...SNAPSHOT_IDENTITY_ENV });
 
-const commitSnapshot = async (directory: string, { ref, message, oldValue, head, tree }: SnapshotOptions & { head: string; tree: string }) => {
-  const env = { ...(await buildGitEnv(directory)), ...SNAPSHOT_IDENTITY_ENV };
-  const commit = await runGitCommand(directory, ['commit-tree', tree, '-p', head, '-m', message], { env });
-  if (!commit.success) throw new Error(commit.message || 'Failed to write snapshot commit');
-  const commitSha = commit.stdout.trim();
+const worktreeSnapshots = createWorktreeSnapshots({ runGit: runGitCommand, gitEnv: buildGitEnv, commitEnv: snapshotCommitEnv });
+
+const commitSnapshot = async (directory: string, { ref, message, oldValue, ...state }: SnapshotOptions & WorktreeState) => {
+  const commitSha = await worktreeSnapshots.commit(directory, state, message);
   await runGitCommandOrThrow(directory, ['update-ref', ref, commitSha, ...(oldValue === undefined ? [] : [oldValue])], 'Failed to store snapshot ref');
-  return { ref, commit: commitSha, head };
+  return { ref, commit: commitSha, head: state.head };
 };
 
 const writeWorktreeSnapshot = async (worktreeDirectory: string, options: SnapshotOptions) => (
-  commitSnapshot(worktreeDirectory, { ...options, ...(await readWorktreeStateTree(worktreeDirectory)) })
+  commitSnapshot(worktreeDirectory, { ...options, ...(await worktreeSnapshots.readState(worktreeDirectory, { withStaged: false })) })
 );
 
 export async function snapshotWorktree(directory: string, input: { ref?: unknown } = {}) {
@@ -6142,42 +5819,6 @@ export async function snapshotWorktree(directory: string, input: { ref?: unknown
   const ref = assertRunSnapshotRef(input?.ref);
   return writeWorktreeSnapshot(worktreeDirectory, { ref, message: 'OpenChamber run snapshot' });
 }
-
-const WORKTREE_ARCHIVE_REF_PREFIX = 'refs/openchamber/archive/';
-const WORKTREE_ARCHIVE_SUBJECT = 'OpenChamber worktree archive';
-const WORKTREE_ARCHIVE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
-
-const worktreeArchiveIdSchema = z.string().trim().regex(WORKTREE_ARCHIVE_ID_PATTERN);
-
-const assertWorktreeArchiveId = <Id>(id: Id) => {
-  const parsed = worktreeArchiveIdSchema.safeParse(id);
-  if (!parsed.success) throw new Error('Invalid worktree archive id');
-  return parsed.data;
-};
-
-const sessionIdListSchema = z.array(z.unknown()).catch([])
-  .transform((entries) => entries.flatMap((entry) => {
-    const parsed = z.string().min(1).safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  }));
-
-const worktreeArchiveRecordSchema = z.object({
-  path: z.string().min(1),
-  branch: z.string().catch(''),
-  title: z.string().catch(''),
-  archivedAt: z.number().finite().catch(0),
-  sessionIds: sessionIdListSchema,
-});
-
-const parseWorktreeArchiveMessage = (message: string) => {
-  const text = String(message || '');
-  if (!text.startsWith(WORKTREE_ARCHIVE_SUBJECT)) return null;
-  try {
-    return worktreeArchiveRecordSchema.safeParse(JSON.parse(text.slice(WORKTREE_ARCHIVE_SUBJECT.length).trim())).data ?? null;
-  } catch {
-    return null;
-  }
-};
 
 const readWorktreeArchives = async (primaryWorktree: string) => {
   const listing = await runGitCommandOrThrow(primaryWorktree, [
@@ -6208,6 +5849,15 @@ export async function listWorktreeArchives(directory: string) {
   const context = await resolveWorktreeProjectContext(directory, { tolerateWorktreeRootConfigError: true });
   return readWorktreeArchives(context.primaryWorktree);
 }
+
+const submoduleArchive = createSubmoduleArchive({
+  runGit: runGitCommand,
+  getGitBinary,
+  gitEnv: buildGitEnv,
+  snapshots: worktreeSnapshots,
+  commitEnv: snapshotCommitEnv,
+  canonicalPath,
+});
 
 const worktreeArchivesInFlight = new Set<string>();
 
@@ -6258,17 +5908,18 @@ const archiveRegisteredWorktree = async ({ directory, id, worktreeDirectory, tar
     sessionIds: sessionIdListSchema.parse(input?.sessionIds),
   };
   const ref = `${WORKTREE_ARCHIVE_REF_PREFIX}${id}`;
-  const message = `${WORKTREE_ARCHIVE_SUBJECT}\n\n${JSON.stringify(record)}`;
   const folderGone = entry.prunable === true && !(await checkPathExists(worktreeDirectory));
   const snapshot = folderGone
     ? await commitSnapshot(context.primaryWorktree, {
       ref,
-      message,
+      message: formatWorktreeArchiveMessage(record),
       oldValue: '',
       head: entry.head ?? '',
       tree: (await runGitCommandOrThrow(context.primaryWorktree, ['rev-parse', `${entry.head}^{tree}`], 'Failed to read the worktree head')).stdout.trim(),
     })
-    : await writeWorktreeSnapshot(worktreeDirectory, { ref, message, oldValue: '' });
+    : await submoduleArchive.archive(context.primaryWorktree, id, worktreeDirectory, (state, submodules) => (
+      commitSnapshot(worktreeDirectory, { ref, message: formatWorktreeArchiveMessage(record, submodules), oldValue: '', ...state })
+    ));
   try {
     await removeWorktree(directory, {
       directory: worktreeDirectory,
@@ -6279,9 +5930,10 @@ const archiveRegisteredWorktree = async ({ directory, id, worktreeDirectory, tar
     const snapshotTree = (await runGitCommand(context.primaryWorktree, ['rev-parse', `${snapshot.commit}^{tree}`])).stdout?.trim();
     const intact = await checkPathExists(worktreeDirectory)
       && await findRegisteredWorktree(context.primaryWorktree, targetCanonical)
-      && (await readWorktreeStateTree(worktreeDirectory).catch(() => null))?.tree === snapshotTree;
+      && (await worktreeSnapshots.readState(worktreeDirectory).catch(() => null))?.tree === snapshotTree;
     if (intact) {
       await runGitCommand(context.primaryWorktree, ['update-ref', '-d', ref, snapshot.commit]);
+      await submoduleArchive.discard(context.primaryWorktree, id);
       throw error;
     }
     const reason = error instanceof Error ? error.message : String(error);
@@ -6295,37 +5947,42 @@ const archiveRegisteredWorktree = async ({ directory, id, worktreeDirectory, tar
   return { id, ref, commit: snapshot.commit, head: snapshot.head, ...record, branchExists: Boolean(branch) };
 };
 
+const applyWorktreeArchive = async (worktreeDirectory: string, archive: Awaited<ReturnType<typeof readWorktreeArchive>>) => {
+  await waitForActiveWorktreeBootstrap(worktreeDirectory);
+  const bootstrap = worktreeBootstrapState.get(await toCanonicalBootstrapStateKey(worktreeDirectory));
+  if (bootstrap?.status === WORKTREE_BOOTSTRAP_FAILED) throw new Error('The worktree did not finish setting up, so its archived changes were not applied. The archive is kept.');
+  const trees = await runGitCommandOrThrow(worktreeDirectory, ['rev-parse', `${archive.commit}^{tree}`, `${archive.head}^{tree}`, `${archive.commit}^@`], 'Failed to read the worktree archive');
+  const [snapshotTree, headTree, , stagedParent] = String(trees.stdout || '').trim().split('\n');
+  const env = await snapshotCommitEnv(worktreeDirectory);
+  if (stagedParent && await worktreeSnapshots.applyWithStaged(worktreeDirectory, archive, stagedParent, env)) return false;
+  if (snapshotTree === headTree) return false;
+  const applied = await runGitCommand(worktreeDirectory, ['cherry-pick', '--no-commit', ...(stagedParent ? ['-m', '1'] : []), archive.commit], { env });
+  if (applied.success) {
+    await runGitCommandOrThrow(worktreeDirectory, ['reset', '--quiet'], 'Failed to unstage the restored changes');
+    if (stagedParent) await worktreeSnapshots.stageAgainWhatNeitherIndexNorFilesHold(worktreeDirectory, archive.head, stagedParent);
+    return false;
+  }
+  const unmerged = await runGitCommand(worktreeDirectory, ['ls-files', '--unmerged']);
+  if (!unmerged.success || !String(unmerged.stdout || '').trim()) throw new Error(`The archived changes could not be applied (${applied.message || 'git refused'}). The archive is kept.`);
+  return true;
+};
+
 export async function restoreWorktreeArchive(directory: string, input: { id?: unknown } = {}) {
   const worktreeDirectory = normalizeDirectoryPath(directory);
   if (!worktreeDirectory) throw new Error('Worktree directory is required');
-  const context = await resolveWorktreeProjectContext(worktreeDirectory, { tolerateWorktreeRootConfigError: true });
-  const archive = await readWorktreeArchive(context.primaryWorktree, input?.id);
-  await waitForActiveWorktreeBootstrap(worktreeDirectory);
-  const bootstrap = worktreeBootstrapState.get(await toCanonicalBootstrapStateKey(worktreeDirectory));
-  if (bootstrap?.status === WORKTREE_BOOTSTRAP_FAILED) {
-    throw new Error('The worktree did not finish setting up, so its archived changes were not applied. The archive is kept.');
-  }
-
-  const trees = await runGitCommandOrThrow(worktreeDirectory, ['rev-parse', `${archive.commit}^{tree}`, `${archive.head}^{tree}`], 'Failed to read the worktree archive');
-  const [snapshotTree, headTree] = String(trees.stdout || '').trim().split('\n');
-  let conflicts = false;
-  if (snapshotTree !== headTree) {
-    const env = { ...(await buildGitEnv(worktreeDirectory)), ...SNAPSHOT_IDENTITY_ENV };
-    const applied = await runGitCommand(worktreeDirectory, ['cherry-pick', '--no-commit', archive.commit], { env });
-    if (applied.success) {
-      await runGitCommandOrThrow(worktreeDirectory, ['reset', '--quiet'], 'Failed to unstage the restored changes');
-    } else {
-      const unmerged = await runGitCommand(worktreeDirectory, ['ls-files', '--unmerged']);
-      if (!unmerged.success || !String(unmerged.stdout || '').trim()) {
-        throw worktreeArchiveError(
-          `The archived changes could not be applied (${applied.message || 'git refused'}). The archive is kept.`,
-          'WORKTREE_ARCHIVE_NOT_APPLIED',
-        );
-      }
-      conflicts = true;
-    }
-  }
+  const { context, archive, conflicts } = await (async () => {
+    const context = await resolveWorktreeProjectContext(worktreeDirectory, { tolerateWorktreeRootConfigError: true });
+    const archive = await readWorktreeArchive(context.primaryWorktree, input?.id);
+    const conflicts = await applyWorktreeArchive(worktreeDirectory, archive);
+    await submoduleArchive.restore(worktreeDirectory, context.primaryWorktree, archive.id, async () => parseArchivedSubmodules(
+      (await runGitCommandOrThrow(context.primaryWorktree, ['show', '-s', '--format=%B', archive.commit], 'Failed to read the worktree archive')).stdout,
+    ));
+    return { context, archive, conflicts };
+  })().catch((error) => {
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { code: errorField(error, 'code') === 'WORKTREE_ARCHIVE_NOT_FOUND' ? 'WORKTREE_ARCHIVE_NOT_FOUND' : 'WORKTREE_ARCHIVE_NOT_APPLIED' });
+  });
   await runGitCommand(context.primaryWorktree, ['update-ref', '-d', archive.ref, archive.commit]);
+  await submoduleArchive.discard(context.primaryWorktree, archive.id);
   await publishWorktreeTopologyChange(context.primaryWorktree);
   return { id: archive.id, conflicts };
 }
@@ -6334,6 +5991,7 @@ export async function deleteWorktreeArchive(directory: string, input: { id?: unk
   const context = await resolveWorktreeProjectContext(directory, { tolerateWorktreeRootConfigError: true });
   const archive = await readWorktreeArchive(context.primaryWorktree, input?.id);
   await runGitCommandOrThrow(context.primaryWorktree, ['update-ref', '-d', archive.ref, archive.commit], 'Failed to delete the worktree archive');
+  await submoduleArchive.discard(context.primaryWorktree, archive.id);
   let branchDeleted = false;
   if (input?.deleteBranch === true && archive.branchExists) {
     const checkedOut = (await listWorktreeEntries(context.primaryWorktree))
@@ -6349,10 +6007,10 @@ export async function deleteWorktreeArchive(directory: string, input: { id?: unk
 export async function deleteBranch(directory: string, branch: string, options: { ifExists?: boolean; force?: unknown } = {}) {
   const { git } = await createRepositoryGitContext(directory);
 
+  const branchName = branch.startsWith('refs/heads/') ? branch.substring('refs/heads/'.length) : branch;
+  await assertValidBranchName(branchName, (name) => runGitCommand(directory, ['check-ref-format', `refs/heads/${name}`], { timeoutMs: GIT_PROBE_TIMEOUT_MS }));
+
   try {
-    const branchName = branch.startsWith('refs/heads/')
-      ? branch.substring('refs/heads/'.length)
-      : branch;
     if (options.ifExists) {
       const found = await runGitCommand(directory, ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
       if (!found.success) {
@@ -6381,8 +6039,21 @@ export async function resolveBaseRefForLog(from: string | undefined, checkRef: (
   return normalized;
 }
 
+const parseShortstat = (lines: string[]) => {
+  const stats = { filesChanged: 0, insertions: 0, deletions: 0 };
+  for (const line of lines) {
+    const filesMatch = line.match(/(\d+)\s+files?\s+changed/);
+    const insertMatch = line.match(/(\d+)\s+insertions?\(\+\)/);
+    const deleteMatch = line.match(/(\d+)\s+deletions?\(-\)/);
+    if (filesMatch) stats.filesChanged = parseInt(filesMatch[1] ?? '', 10);
+    if (insertMatch) stats.insertions = parseInt(insertMatch[1] ?? '', 10);
+    if (deleteMatch) stats.deletions = parseInt(deleteMatch[1] ?? '', 10);
+  }
+  return stats;
+};
+
 export async function getLog(directory: string, options: LogOptions = {}) {
-  const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
+  const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
 
   try {
     const maxCount = options.maxCount || 50;
@@ -6415,17 +6086,7 @@ export async function getLog(directory: string, options: LogOptions = {}) {
         const parents = parentsRaw ? parentsRaw.trim().split(' ').filter(Boolean) : [];
         const refs = refsRaw ? refsRaw.trim() : '';
 
-        let filesChanged = 0;
-        let insertions = 0;
-        let deletions = 0;
-        for (const line of lines) {
-          const filesMatch = line.match(/(\d+)\s+files?\s+changed/);
-          const insertMatch = line.match(/(\d+)\s+insertions?\(\+\)/);
-          const deleteMatch = line.match(/(\d+)\s+deletions?\(-\)/);
-          if (filesMatch) filesChanged = parseInt(filesMatch[1] ?? '', 10);
-          if (insertMatch) insertions = parseInt(insertMatch[1] ?? '', 10);
-          if (deleteMatch) deletions = parseInt(deleteMatch[1] ?? '', 10);
-        }
+        const { filesChanged, insertions, deletions } = parseShortstat(lines);
 
         entries.push({
           hash,
@@ -6445,8 +6106,8 @@ export async function getLog(directory: string, options: LogOptions = {}) {
       return { all: entries, latest: entries[0] || null, total: entries.length };
     }
 
-    const filePath = options.file
-      ? (await resolveGitFileContext(directoryPath, directoryGit, options.file, repoRoot)).repoPath
+    const pathspec = options.file
+      ? literalPathspec((await resolveGitFileContext(directoryPath, options.file, repoRoot)).repoPath)
       : undefined;
 
     const checkRef = async (ref: string) => {
@@ -6457,24 +6118,23 @@ export async function getLog(directory: string, options: LogOptions = {}) {
         return false;
       }
     };
-    if (!options.to && !(await checkRef('HEAD'))) {
-      const unborn = await git.raw(['symbolic-ref', '-q', 'HEAD']).then(() => true, () => false);
-      if (unborn) return { all: [], latest: null, total: 0 };
-    }
+    const targetIsUnborn = () => isUnbornHeadTarget((args) => runGitCommand(repoRoot, args), options.to);
+    if (!options.to && await targetIsUnborn()) return { all: [], latest: null, total: 0 };
 
     const resolvedFrom = await resolveBaseRefForLog(options.from, checkRef);
 
     if (options.to) {
       const probe = await runGitCommand(repoRoot, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${options.to}^{commit}`]);
       if (!probe.success && probe.exitCode === 1) {
+        if (await targetIsUnborn()) return { all: [], latest: null, total: 0 };
         throw Object.assign(new Error(`Revision '${options.to}' not found`), { code: 'revision_not_found' });
       }
       if (!probe.success) throw new Error(probe.message || 'Failed to verify revision');
     }
 
     const baseLog = options.to && !resolvedFrom
-      ? await git.log([`--max-count=${maxCount}`, options.to, ...(filePath ? ['--', filePath] : [])])
-      : await git.log({ maxCount, from: resolvedFrom, to: options.to, file: filePath, symmetric: false });
+      ? await git.log([`--max-count=${maxCount}`, options.to, ...(pathspec ? ['--follow', '--', pathspec] : [])])
+      : await git.log({ maxCount, from: resolvedFrom, to: options.to, file: pathspec, symmetric: false });
 
     const logArgs = [
       'log',
@@ -6492,8 +6152,8 @@ export async function getLog(directory: string, options: LogOptions = {}) {
       logArgs.push(options.to);
     }
 
-    if (filePath) {
-      logArgs.push('--', filePath);
+    if (pathspec) {
+      logArgs.push('--follow', '--', pathspec);
     }
 
     const rawLog = await git.raw(logArgs);
@@ -6513,25 +6173,7 @@ export async function getLog(directory: string, options: LogOptions = {}) {
         return;
       }
 
-      let filesChanged = 0;
-      let insertions = 0;
-      let deletions = 0;
-
-      lines.forEach((line) => {
-        const filesMatch = line.match(/(\d+)\s+files?\s+changed/);
-        const insertMatch = line.match(/(\d+)\s+insertions?\(\+\)/);
-        const deleteMatch = line.match(/(\d+)\s+deletions?\(-\)/);
-
-        if (filesMatch) {
-          filesChanged = parseInt(filesMatch[1] ?? '', 10);
-        }
-        if (insertMatch) {
-          insertions = parseInt(insertMatch[1] ?? '', 10);
-        }
-        if (deleteMatch) {
-          deletions = parseInt(deleteMatch[1] ?? '', 10);
-        }
-      });
+      const { filesChanged, insertions, deletions } = parseShortstat(lines);
 
       statsMap.set(hash, { filesChanged, insertions, deletions, parents });
     });
@@ -6567,11 +6209,7 @@ export async function getLog(directory: string, options: LogOptions = {}) {
 export async function isLinkedWorktree(directory: string) {
   const git = await createGit(directory);
   try {
-    const [gitDir, gitCommonDir] = await Promise.all([
-      git.raw(['rev-parse', '--git-dir']).then((output) => output.trim()),
-      git.raw(['rev-parse', '--git-common-dir']).then((output) => output.trim())
-    ]);
-    return gitDir !== gitCommonDir;
+    return await readIsLinkedWorktree(path.resolve(normalizeDirectoryPath(directory)), (args) => git.raw(args));
   } catch (error) {
     console.error('Failed to determine worktree type:', error);
     return false;
@@ -6682,7 +6320,7 @@ export async function canonicalizeWorktreeState(directory: string) {
   }
 
   try {
-    const status = await git.status(['-unormal']);
+    const status = await readPorcelainStatus(git, ['-unormal']);
     if (status.current && (await git.raw(['rev-parse', '--verify', 'MERGE_HEAD']).then(() => true).catch(() => false))) {
       attentionReason = 'merge';
     } else {
@@ -6929,12 +6567,7 @@ export async function rebase(directory: string, options: { onto?: string } = {})
       if (stateDirectory) {
         await fsp.writeFile(path.join(stateDirectory, REBASE_PARENT_FILE), JSON.stringify(parentRecord)).catch(() => {});
       }
-      const status = await git.status().catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || []
-      };
+      return readConflictResult(git);
     }
 
     console.error('Failed to rebase:', error);
@@ -6976,12 +6609,7 @@ export async function merge(directory: string, options: { branch?: string } = {}
                        errorMessage.includes('automatic merge failed');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || []
-      };
+      return readConflictResult(git);
     }
 
     console.error('Failed to merge:', error);
@@ -7026,7 +6654,7 @@ async function continueRebaseSteps(git: SimpleGit, repoRoot: string) {
         await runGitCommandWithoutEditor(repoRoot, ['rebase', '--skip']);
         return { success: true, conflict: false };
       } catch {
-        const status = await git.status().catch(() => ({ conflicted: [] }));
+        const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
         if (status.conflicted && status.conflicted.length > 0) {
           return {
             success: false,
@@ -7044,12 +6672,7 @@ async function continueRebaseSteps(git: SimpleGit, repoRoot: string) {
                        errorMessage.includes('fix conflicts');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || []
-      };
+      return readConflictResult(git);
     }
 
     console.error('Failed to continue rebase:', error);
@@ -7061,7 +6684,7 @@ export async function continueMerge(directory: string) {
   const { git } = await createRepositoryGitContext(directory);
 
   try {
-    const status = await git.status();
+    const status = await readPorcelainStatus(git);
     if (status.conflicted && status.conflicted.length > 0) {
       return {
         success: false,
@@ -7080,12 +6703,7 @@ export async function continueMerge(directory: string) {
                        errorMessage.includes('fix conflicts');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || []
-      };
+      return readConflictResult(git);
     }
 
     if (errorMessage.includes('nothing to commit') || errorMessage.includes('no changes added')) {
@@ -7103,11 +6721,8 @@ export async function getConflictDetails(directory: string) {
   try {
     const statusPorcelain = await git.raw(['status', '--porcelain']).catch(() => '');
 
-    const unmergedFilesRaw = await git.raw(['diff', '--name-only', '--diff-filter=U']).catch(() => '');
-    const unmergedFiles = unmergedFilesRaw
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const unmergedFilesRaw = await git.raw(['diff', '--name-only', '-z', '--diff-filter=U']).catch(() => '');
+    const unmergedFiles = unmergedFilesRaw.split('\0').filter(Boolean);
 
     const diff = await git.raw(['diff', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']).catch(() => '');
 
@@ -7148,7 +6763,7 @@ export async function getCommitFileDiff(directory: string, hash: string, filePat
     throw new Error('directory, hash, and path are required for getCommitFileDiff');
   }
 
-  const isDocument = isOfficeDocument(filePath);
+  const isDocument = isOfficeDocument(filePath) || (isBinary && isImageFile(filePath));
   if (isBinary && !isDocument) {
     return { original: '', modified: '', isBinary: true };
   }
@@ -7168,7 +6783,7 @@ export async function getCommitFileDiff(directory: string, hash: string, filePat
           windowsHide: true,
           maxBuffer: 50 * 1024 * 1024,
         });
-        return stdout.length > 0 ? `data:application/octet-stream;base64,${stdout.toString('base64')}` : '';
+        return stdout.length > 0 ? `data:${isImageFile(filePath) ? getImageMimeType(filePath) : 'application/octet-stream'};base64,${stdout.toString('base64')}` : '';
       } catch {
         return '';
       }

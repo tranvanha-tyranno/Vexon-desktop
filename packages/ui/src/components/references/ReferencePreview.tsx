@@ -2,11 +2,11 @@ import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
-import { Input } from '@/components/ui/input';
+import { ProseInput } from '@/components/ui/prose-field';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { CISummary, ChangeRequestListStatus, ChangeRequestRevision, ChangeRequestRevisionKind, RepositoryReference, RepositoryReferenceComment, RepositoryReferenceDetail, TrackerItem, TrackerItemSummary, PullRequestStackLayer } from '@/lib/api/types';
@@ -25,13 +25,14 @@ import { PreviewDisplayMenu } from './previewDisplayMenu';
 import { foldTrackerCollapsibles } from './trackerCollapsibles';
 import { PreviewRefreshButton } from './PreviewRefreshButton';
 import { ReferenceLinksContext, useReferenceLinks } from './referenceLinks';
+import { branchWriteAllowed, canReplyToReference, canEditReferenceText } from './referenceControls';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
-import { trackerPresentation } from '@/lib/trackers/presentation';
 import { useTrackerDescriptor } from '@/lib/trackers/registry';
 import { isSettledTrackerState, trackerStateGlyph } from '@/lib/trackers/stateLook';
 import { type ReferenceCommentActions, type ReferenceThreadActions, type ScopedCommentActions } from './ReferenceComments';
 import { ReferenceReviews, type ReviewActionsTarget } from './ReferenceReviews';
 import { ReferenceCommentsSection, type CommentAttachments } from './ReferenceCommentsSection';
+import { RelatedTrackerItem, TrackerItemMeta } from './TrackerItemMeta';
 import { commentDraftScope } from './referenceCommentDrafts';
 import { useRepositoryReadContext } from './referenceSources';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -40,17 +41,16 @@ import { ChecksGlyph, DiscussionCategory, ReferenceLabelChips } from './Referenc
 import { PullStackRows } from './PullStackRows';
 import { ReferenceBranchRow } from './ReferenceBranchRow';
 import { useReferenceImagePreview } from './useReferenceImagePreview';
-import { useCopyReferenceLink } from './useCopyReferenceLink';
+import { CopyReferenceLinkButton } from './CopyReferenceLinkButton';
 import { LoadError, MetaRow, ReferenceAssigneesRow } from './ReferenceMetaEditors';
 import {
     repositoryStateLook,
     labelColor,
     newerTrackerRead,
     REFERENCE_META_TEXT,
-    relativeTimeOf,
+    relativeLabel,
     type ReferencePickerItem,
     referenceNumberLabel,
-    TRACKER_PRIORITY_KEYS,
 } from './referencePickerItems';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
 import { DiffCount } from '@/components/ui/diff-count';
@@ -64,11 +64,11 @@ const PreviewFrame: React.FC<{ pinned: boolean; header: React.ReactNode; meta: R
     const imagePreview = useReferenceImagePreview();
     if (!pinned) {
         return (
-            <article className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick}>
+            <article ref={imagePreview.scopeRef} className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick} onKeyDown={imagePreview.onKeyDown}>
                 <header className="flex flex-col gap-2">{header}</header>
                 <div className="border-b border-edge pb-4">{meta}</div>
                 {children}
-                <div className="rounded-lg border border-edge px-3 py-2.5">{footer}</div>
+                <div className="oc-tile rounded-[var(--oc-radius-tile)] px-3 py-2.5 forced-colors:border">{footer}</div>
                 {imagePreview.viewer}
             </article>
         );
@@ -79,7 +79,7 @@ const PreviewFrame: React.FC<{ pinned: boolean; header: React.ReactNode; meta: R
                 <header className="flex flex-col gap-2">{header}</header>
             </div>
             <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-6 pb-5 pt-4" disableHorizontal>
-                <article className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick}>
+                <article ref={imagePreview.scopeRef} className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick} onKeyDown={imagePreview.onKeyDown}>
                     <div className="border-b border-edge pb-4">{meta}</div>
                     {children}
                 </article>
@@ -97,23 +97,14 @@ export const StatePill: React.FC<{
     trailing?: React.ReactNode;
 }> = ({ icon, color, label, trailing }) => (
     <span
-        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 typography-meta font-medium"
-        style={{ color, backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
+        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 typography-meta font-medium text-foreground forced-colors:border"
+        style={{ backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
     >
-        <Icon name={icon} className="size-3.5" />
+        <Icon name={icon} className="size-3.5" style={{ color }} />
         {label}
         {trailing}
     </span>
 );
-
-const useRelative = (now: number) => {
-    const { t } = useI18n();
-    return (iso: string | null | undefined) => {
-        const relative = relativeTimeOf(iso, now);
-        if (!relative) return null;
-        return relative.key === 'common.relative.justNow' ? t(relative.key) : t(relative.key, { count: relative.count });
-    };
-};
 
 const ChecksSummaryText: React.FC<{ checks: CISummary }> = ({ checks }) => {
     const { t } = useI18n();
@@ -272,7 +263,7 @@ const PullDetailRows: React.FC<{
                                         variant="ghost"
                                         size="xs"
                                         onClick={onOpenChecks}
-                                        className="-ms-1.5 gap-1.5 px-1.5 typography-meta font-normal normal-case text-muted-foreground"
+                                        className="-ms-1.5 gap-1.5 px-1.5 typography-meta font-normal"
                                     >
                                         <ChecksSummaryLine checks={checks.value} />
                                         <Icon name="arrow-right-s" className="size-3.5 opacity-60" />
@@ -294,26 +285,6 @@ const PullDetailRows: React.FC<{
             )}
             {pull || reviewersControl ? <ReferenceReviews pull={pull} reference={reference} reviewersControl={reviewersControl} actions={reviewActions} /> : null}
         </>
-    );
-};
-
-const CopyReferenceLinkButton: React.FC<{ url: string; className?: string }> = ({ url, className }) => {
-    const { t } = useI18n();
-    const copyLink = useCopyReferenceLink();
-    return (
-        <Tooltip>
-            <TooltipTrigger asChild>
-                <button
-                    type="button"
-                    className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', REFERENCE_META_TEXT, className)}
-                    aria-label={t('references.link.copy')}
-                    onClick={() => copyLink(url)}
-                >
-                    <Icon name="link" className="size-3.5" />
-                </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={6}>{t('references.link.copy')}</TooltipContent>
-        </Tooltip>
     );
 };
 
@@ -398,7 +369,6 @@ const RepositoryPreview: React.FC<{
             value.references ?? [],
         ));
     }, [detail, t]);
-    const relative = useRelative(now);
     const descriptor = useSourceControlProvider(reference.provider);
     const look = repositoryStateLook(reference, pullStatus.status === 'ready' ? pullStatus.value : null);
     const labels = reference.labels.map((label) => ({ name: label.name, color: labelColor(label.color) }));
@@ -406,9 +376,14 @@ const RepositoryPreview: React.FC<{
     const showsAssignees = reference.kind === 'issue' && (detail.status === 'ready'
         ? assignees !== undefined && (Boolean(assigneesControl) || assignees.length > 0)
         : detail.status !== 'error' && Boolean(assigneesControl));
-    const updated = relative(reference.updatedAt);
+    const updated = relativeLabel(t, reference.updatedAt, now);
     const body = reference.body.trim() ? reference.body : '';
     const stack = reference.kind === 'pull' && detail.status === 'ready' ? detail.value.pull?.stack ?? null : null;
+    const replyAllowed = canReplyToReference(reference, detail);
+    const [replyShownFor, setReplyShownFor] = React.useState<string | null>(null);
+    if (replyAllowed && replyShownFor !== reference.url) setReplyShownFor(reference.url);
+    if (!replyAllowed && replyShownFor !== null && (replyShownFor !== reference.url || detail.status !== 'loading')) setReplyShownFor(null);
+    const canReply = replyAllowed || (detail.status === 'loading' && replyShownFor === reference.url);
     const numberLabel = (number: number) => referenceNumberLabel({ ...reference, number }, descriptor);
     const stackPosition = stack ? stack.layers.findIndex((layer) => layer.number === reference.number) + 1 : 0;
 
@@ -435,15 +410,7 @@ const RepositoryPreview: React.FC<{
     };
     const detailBody = detail.status === 'ready' ? detail.value.body : undefined;
     const storedBody = detailBody ?? reference.body;
-    const canEditText = onSaveText !== undefined
-        && reference.linked !== true
-        && !(reference.bodyTruncated && detailBody === undefined)
-        && (detail.status !== 'ready' || detail.value.viewerCanUpdate !== false)
-        && (reference.kind === 'pull'
-            ? descriptor.features.changeRequestEdit
-            : reference.kind === 'discussion'
-                ? descriptor.features.discussions
-                : descriptor.features.issueEdit);
+    const canEditText = canEditReferenceText(reference, detail, descriptor.features, onSaveText !== undefined);
     const showEdit = canEditText && !isEditing;
     const trimmedTitle = editing?.title.trim() ?? '';
     const changed = editing !== null && (trimmedTitle !== reference.title || editing.body !== storedBody);
@@ -480,16 +447,13 @@ const RepositoryPreview: React.FC<{
             markSaving(key, false);
         }
     };
-    const onEditorKeyDown = (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const onEditorKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
         event.stopPropagation();
         if (isIMECompositionEvent(event)) return;
         if (event.key === 'Escape') {
             event.preventDefault();
             cancelEditing();
-        } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void saveText();
-        } else if (event.key === 'Enter' && event.currentTarget instanceof HTMLInputElement) {
+        } else if (event.key === 'Enter') {
             event.preventDefault();
             void saveText();
         }
@@ -524,7 +488,7 @@ const RepositoryPreview: React.FC<{
                                             <button
                                                 type="button"
                                                 aria-label={t('references.picker.preview.stateMenuAria', { state: t(look.labelKey) })}
-                                                className="shrink-0 rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+                                                className="shrink-0 rounded-md transition-opacity hover:opacity-85"
                                             >
                                                 <StatePill
                                                     icon={look.icon}
@@ -550,7 +514,7 @@ const RepositoryPreview: React.FC<{
                                 <button
                                     ref={editButton}
                                     type="button"
-                                    className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none', REFERENCE_META_TEXT)}
+                                    className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground disabled:pointer-events-none', REFERENCE_META_TEXT)}
                                     aria-label={t('sourceBoard.edit.action')}
                                     onClick={() => setOpenEditor({ key: draftKey, ...(referenceTextDraft(draftKey) ?? { title: reference.title, body: storedBody }) })}
                                 >
@@ -566,7 +530,7 @@ const RepositoryPreview: React.FC<{
                                     href={reference.url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground', REFERENCE_META_TEXT)}
+                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground', REFERENCE_META_TEXT)}
                                 >
                                     {descriptor.label}
                                     <Icon name="external-link" className="size-3.5" />
@@ -578,23 +542,19 @@ const RepositoryPreview: React.FC<{
                     </div>
                     {editing ? (
                         <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <Input
+                            <ProseInput
                                 ref={titleInput}
                                 dir="auto"
                                 inputSize="compact"
                                 value={editing.title}
-                                onChange={(event) => {
-                                    if (!editing) return;
-                                    editDraft({ title: event.target.value, body: editing.body });
-                                }}
+                                onChange={(event) => editDraft({ title: event.target.value, body: editing.body })}
                                 onKeyDown={onEditorKeyDown}
                                 aria-label={t('sourceBoard.edit.title')}
                                 placeholder={t('sourceBoard.edit.title')}
                                 disabled={saving}
                             />
-                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave}>
-                                {saving ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                                {t('sourceBoard.edit.save')}
+                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave} aria-busy={saving}>
+                                <ButtonFeedback state={saving ? 'pending' : null}>{t('sourceBoard.edit.save')}</ButtonFeedback>
                             </Button>
                             <Button size="sm" variant="ghost" onClick={cancelEditing} disabled={saving}>
                                 {t('sourceBoard.edit.cancel')}
@@ -610,7 +570,7 @@ const RepositoryPreview: React.FC<{
                 <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5">
                     {reference.author ? (
                         <MetaRow label={t('references.picker.preview.author')}>
-                            <span className="inline-flex items-center gap-1.5">
+                            <span className="flex items-center gap-1.5">
                                 {reference.author.avatarUrl && !authorBroken ? (
                                     <img src={reference.author.avatarUrl} alt="" className="size-4 rounded-full" loading="lazy" onError={onError} />
                                 ) : reference.author.avatarUrl ? (
@@ -629,7 +589,7 @@ const RepositoryPreview: React.FC<{
                             {reference.category.answerable ? (
                                 <MetaRow label={t('references.picker.preview.answer')}>
                                     {reference.answered ? (
-                                        <span className="inline-flex items-center gap-1">
+                                        <span className="flex items-center gap-1">
                                             <Icon name="checkbox-circle" className="size-3.5 text-[var(--status-success)]" />
                                             {t('references.picker.state.answered')}
                                         </span>
@@ -648,7 +608,7 @@ const RepositoryPreview: React.FC<{
                     ) : null}
                     {reference.kind === 'pull' ? (
                         <>
-                            <ReferenceBranchRow reference={reference} branchHeads={descriptor.features.branchHeads} directory={directory} branchWriteAccess={detail.status === 'ready' ? detail.value.branchWriteAccess : undefined} onChanged={onRefresh} />
+                            <ReferenceBranchRow reference={reference} branchHeads={descriptor.features.branchHeads} directory={directory} branchWriteAccess={branchWriteAllowed(detail)} onChanged={onRefresh} />
                             <PullDetailRows
                                 detail={detail}
                                 reference={reference}
@@ -702,22 +662,16 @@ const RepositoryPreview: React.FC<{
                     <>
                         <ReferenceMarkdownEditor
                             value={editing.body}
-                            onChange={(text) => {
-                                if (!editing) return;
-                                editDraft({ title: editing.title, body: text });
-                            }}
+                            onChange={(text) => editDraft({ title: editing.title, body: text })}
                             onSubmit={() => void saveText()}
                             onCancel={cancelEditing}
                             placeholder={t('sourceBoard.edit.body')}
                             disabled={saving}
-                            maxLines={8}
-                            aria-label={t('sourceBoard.edit.body')}
                         />
                         {}
                         <div className="mt-2 hidden items-center gap-2 pointer-coarse:flex">
-                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave}>
-                                {saving ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                                {t('sourceBoard.edit.save')}
+                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave} aria-busy={saving}>
+                                <ButtonFeedback state={saving ? 'pending' : null}>{t('sourceBoard.edit.save')}</ButtonFeedback>
                             </Button>
                             <Button size="sm" variant="ghost" onClick={cancelEditing} disabled={saving}>
                                 {t('sourceBoard.edit.cancel')}
@@ -737,39 +691,8 @@ const RepositoryPreview: React.FC<{
             </div>
 
             <ReferenceCommentsSection key={draftKey} state={comments} total={detail.status === 'ready' ? detail.value.commentTotal : null} activity={reference.kind === 'pull'} now={now} attachments={commentAttachments} threadActions={threadActions} commentActions={commentActions} newestFirst={newestFirst} threadsUnavailable={detail.status === 'ready' && detail.value.threadsUnavailable === true} />
-            {reply}
+            {canReply ? reply : null}
         </PreviewFrame>
-    );
-};
-
-const RelatedTrackerItem: React.FC<{
-    issue: TrackerItemSummary;
-    onOpen?: (issue: TrackerItemSummary) => void;
-    showAssignee?: boolean;
-}> = ({ issue, onOpen, showAssignee = false }) => {
-    const look = trackerStateGlyph(issue.state?.category);
-    const assignee = issue.assignee?.name;
-    const content = (
-        <>
-            <Icon name={look.icon} className="size-3.5 shrink-0" style={{ color: look.color }} />
-            <span className={cn('shrink-0 font-mono', REFERENCE_META_TEXT)}>{issue.identifier}</span>
-            <span dir="auto" className="min-w-0 truncate">{issue.title}</span>
-            {showAssignee && assignee ? (
-                <span className={cn('ms-auto shrink-0 ps-2', REFERENCE_META_TEXT)}>{assignee}</span>
-            ) : null}
-        </>
-    );
-    const className = 'flex w-full min-w-0 items-center gap-1.5 text-start typography-meta';
-    if (!onOpen) return <span className={cn(className, 'text-muted-foreground')}>{content}</span>;
-    return (
-        <button
-            type="button"
-            onClick={() => onOpen(issue)}
-            title={issue.title}
-            className={cn(className, 'rounded-sm text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring')}
-        >
-            {content}
-        </button>
     );
 };
 
@@ -816,14 +739,13 @@ const TrackerPreview: React.FC<{
     pinned: boolean;
     now: number;
     footer?: React.ReactNode;
-    stateControl?: React.ReactNode;
+    stateControl?: React.ReactNode; reply?: React.ReactNode;
     onOpenIssue?: (issue: TrackerItemSummary) => void;
     onRefresh?: () => Promise<void>;
-}> = ({ issue: listed, detail, purpose, pinned, now, footer: footerOverride, stateControl, onOpenIssue, onRefresh }) => {
+}> = ({ issue: listed, detail, purpose, pinned, now, footer: footerOverride, stateControl, reply, onOpenIssue, onRefresh }) => {
     const { t } = useI18n();
     const newestFirst = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewNewestFirst);
     const collapseDescription = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewCollapseDescription);
-    const relative = useRelative(now);
     const full = detail.status === 'ready' && detail.value.id === listed.id ? detail.value : null;
     const issue = newerTrackerRead(listed, full);
     const descriptor = useTrackerDescriptor(issue.provider);
@@ -833,7 +755,7 @@ const TrackerPreview: React.FC<{
         ? (issue.labels ?? full?.labels ?? listed.labels ?? []).map((label) => ({ name: label.name, color: labelColor(label.color) }))
         : [];
     const parent = capabilities.children ? issue.parent ?? full?.parent ?? listed.parent ?? null : null;
-    const updated = relative(issue.updatedAt);
+    const updated = relativeLabel(t, issue.updatedAt, now);
     const assignee = issue.assignee?.name;
     const comments = React.useMemo(
         () => mapDetail(detail, (value) => {
@@ -847,7 +769,7 @@ const TrackerPreview: React.FC<{
                 context: null,
                 location: null,
             }));
-            return newestFirst ? sortCommentsByTime(items, true) : items;
+            return newestFirst ? sortCommentsByTime(items) : items;
         }),
         [detail, newestFirst],
     );
@@ -875,7 +797,7 @@ const TrackerPreview: React.FC<{
                                     href={issue.url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground', REFERENCE_META_TEXT)}
+                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground', REFERENCE_META_TEXT)}
                                 >
                                     {descriptor.name}
                                     <Icon name="external-link" className="size-3.5" />
@@ -889,22 +811,15 @@ const TrackerPreview: React.FC<{
                 </>
             }
             meta={
-                <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5">
-                    {parent ? (
-                        <MetaRow label={t('references.picker.preview.parent')}>
-                            <RelatedTrackerItem issue={parent} onOpen={onOpenIssue} />
-                        </MetaRow>
-                    ) : null}
-                    {assignee ? <MetaRow label={t('references.picker.preview.assignee')}>{assignee}</MetaRow> : null}
-                    {issue.container ? <MetaRow label={t(trackerPresentation(issue.provider).copy.containerMeta)}>{issue.container.name}</MetaRow> : null}
-                    {capabilities.priority && issue.priority && issue.priority !== 'none' ? (
-                        <MetaRow label={t('references.picker.preview.priority')}>{t(TRACKER_PRIORITY_KEYS[issue.priority])}</MetaRow>
-                    ) : null}
-                    {updated ? <MetaRow label={t('references.picker.preview.updated')}>{updated}</MetaRow> : null}
-                    {labels.length > 0 ? (
-                        <MetaRow label={t('references.picker.preview.labels')}><ReferenceLabelChips labels={labels} /></MetaRow>
-                    ) : null}
-                </dl>
+                <TrackerItemMeta
+                    issue={issue}
+                    parent={parent}
+                    assignee={assignee}
+                    updated={updated}
+                    labels={labels}
+                    capabilities={capabilities}
+                    onOpenIssue={onOpenIssue}
+                />
             }
         >
             <div className="min-w-0 flex-1">
@@ -925,7 +840,7 @@ const TrackerPreview: React.FC<{
             </div>
 
             {full && capabilities.children ? <SubIssuesSection issue={full} onOpen={onOpenIssue} /> : null}
-            {detail.status === 'ready' ? <ReferenceCommentsSection state={comments} total={null} now={now} /> : null}
+            {detail.status === 'ready' ? <ReferenceCommentsSection state={comments} total={null} now={now} /> : null}{capabilities.comments ? reply : null}
         </PreviewFrame>
     );
 };
@@ -976,7 +891,7 @@ export const ReferencePreview: React.FC<{
         );
     }
     if (item.source === 'tracker') {
-        return <TrackerPreview issue={item.item} detail={trackerDetail} purpose={purpose} pinned={pinned} now={now} footer={footer} stateControl={trackerStateControl} onOpenIssue={onOpenTrackerItem} onRefresh={onRefresh} />;
+        return <TrackerPreview issue={item.item} detail={trackerDetail} purpose={purpose} pinned={pinned} now={now} footer={footer} stateControl={trackerStateControl} reply={reply} onOpenIssue={onOpenTrackerItem} onRefresh={onRefresh} />;
     }
     return (
         <ReferenceMarkdownRewriteContext.Provider value={rewriteMarkdown}>

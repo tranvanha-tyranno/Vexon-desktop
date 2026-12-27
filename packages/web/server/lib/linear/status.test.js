@@ -58,7 +58,7 @@ describe('Linear session status comments', () => {
   let previousDataDir;
   let previousPort;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     previousDataDir = process.env.OPENCHAMBER_DATA_DIR;
     previousPort = process.env.OPENCHAMBER_PORT;
     dataDir = makeTempDir();
@@ -71,7 +71,7 @@ describe('Linear session status comments', () => {
       expiresAt: Date.now() + 86_400_000,
       scope: 'read,write,comments:create',
     });
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
   });
 
   afterEach(() => {
@@ -105,6 +105,9 @@ describe('Linear session status comments', () => {
     expect(isPublicSessionOrigin('https://chamber.example.com')).toBe(true);
     expect(isPublicSessionOrigin('http://chamber.example.com:8080')).toBe(true);
     expect(isPublicSessionOrigin('https://203.0.113.10')).toBe(true);
+    for (const origin of ['https://localhost.', 'https://127.0.0.1.', 'https://mac.local.', 'https://[::ffff:192.168.1.5]']) {
+      expect(isPublicSessionOrigin(origin), origin).toBe(false);
+    }
 
     expect(isPublicSessionOrigin('http://localhost:3001')).toBe(false);
     expect(isPublicSessionOrigin('http://127.0.0.1:3001')).toBe(false);
@@ -122,7 +125,7 @@ describe('Linear session status comments', () => {
   });
 
   it('posts nothing while session comments are turned off', async () => {
-    setLinearSessionCommentsEnabled(false);
+    await setLinearSessionCommentsEnabled(false);
     const graphql = vi.fn();
     vi.stubGlobal('fetch', graphql);
     await expect(postLinearSessionStatus({

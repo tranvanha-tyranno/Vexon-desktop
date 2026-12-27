@@ -57,13 +57,17 @@ beforeEach(async () => {
   const { OpenCode } = await import('@opencode/client');
   const { createWebAPIs } = await import('../../../../../web/src/api/index');
   const web = createWebAPIs();
-  const apis = { ...web, terminal: { ...web.terminal, listSessions: () => new Promise<never>(() => {}) } };
+  // Opening the Git tab reads repository status through a batch timer that can
+  // fire after teardown has restored fetch and removed `window`; the test owns
+  // every git read so none of them reaches the network.
+  const git = new Proxy(web.git, { get: () => () => new Promise<never>(() => {}) });
+  const apis = { ...web, git, terminal: { ...web.terminal, listSessions: () => new Promise<never>(() => {}) } };
   const sdk = OpenCode.make({ baseUrl: 'http://terminal.test', fetch: () => new Promise<Response>(() => {}) });
   const theme = getDefaultTheme(false);
   const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
     reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    themeMode: 'light', setThemeMode: () => {},
     lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
   };
   const { ContextSurfacePanes } = await import('../ContextSurfacePanes');

@@ -128,4 +128,20 @@ export const integrateConflictI18n = {
     "gitView.integrate.conflict.kept": "Git không xóa được bản checkout tạm thời. Nó hiện được liệt kê như một worktree nên bạn có thể xóa tại đó.",
     "gitView.integrate.conflict.sessionsHeld": "Quá trình tích hợp đã kết thúc, nhưng một phiên trong bản checkout tạm thời vẫn chưa dừng hoặc chưa chuyển sang dự án. OpenChamber vẫn đang tiếp tục thử; chọn Tiếp tục để thử lại ngay.",
   },
+  it: {
+    'gitView.integrate.conflict.changed': "Questa integrazione è andata avanti in un'altra finestra. Questo è il suo stato attuale.",
+    'gitView.integrate.conflict.alreadyOpen': "Un'integrazione di questi branch è già aperta. Prima continuala o annullala.",
+    'gitView.integrate.conflict.gone': "Questa integrazione è già stata completata o annullata in un'altra finestra.",
+    'gitView.integrate.conflict.busy': "Un'altra finestra sta integrando commit in questo repository. Riprova quando ha finito.",
+    'gitView.integrate.conflict.kept': "Git non è riuscito a rimuovere il checkout temporaneo. Ora è elencato come worktree, quindi puoi eliminarlo lì.",
+    'gitView.integrate.conflict.sessionsHeld': "L'integrazione è finita, ma una sessione nel suo checkout temporaneo non si è ancora fermata né spostata nel progetto. OpenChamber continua a riprovare; Continua riprova adesso.",
+  },
+  gl: {
+    "gitView.integrate.conflict.changed": "Esta integración avanzou noutra ventá. Este é o seu estado actual.",
+    "gitView.integrate.conflict.alreadyOpen": "Xa hai unha integración aberta destas ramas. Continúaa ou cancélaa primeiro.",
+    "gitView.integrate.conflict.gone": "Esta integración xa se rematou ou cancelou noutra ventá.",
+    "gitView.integrate.conflict.busy": "Outra ventá está integrando commits neste repositorio. Téntao de novo cando remate.",
+    "gitView.integrate.conflict.kept": "Git non puido eliminar a copia temporal. Agora aparece como worktree e podes eliminala aí.",
+    "gitView.integrate.conflict.sessionsHeld": "A integración rematou, pero unha sesión da copia temporal aínda non se detivo nin se moveu ao proxecto. OpenChamber segue tentándoo; Continuar téntao agora.",
+  },
 };

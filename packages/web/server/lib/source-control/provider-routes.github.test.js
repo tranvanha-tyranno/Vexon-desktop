@@ -53,7 +53,7 @@ describe('POST /api/source-control/github/references/across', () => {
   beforeAll(() => { process.env.OPENCHAMBER_DATA_DIR = dataDir; });
   beforeEach(async () => {
     const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     accounts = await Promise.all([7, 8].map(async (id) => (await setGitHubAuth({ accessToken: `test-account-${id}`, user: { id, login: `user${id}` } })).accountId));
     calls = [];
     unauthorized = false;
@@ -182,7 +182,7 @@ describe('GET /api/source-control/github/pulls/list free-text search', () => {
     execFileSync('git', ['init', '-q', repository]);
     execFileSync('git', ['-C', repository, 'remote', 'add', 'origin', 'https://github.com/example/project.git']);
     const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
     app = express();
     registerGitHubRoutes(app, routeOptions());
@@ -502,7 +502,7 @@ describe('GET /api/source-control/github/references', () => {
     execFileSync('git', ['init', '-q', project]);
     execFileSync('git', ['-C', project, 'remote', 'add', 'origin', 'https://github.com/example/project.git']);
     const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
     app = express();
     registerGitHubRoutes(app, routeOptions());
@@ -839,6 +839,75 @@ describe('GET /api/source-control/github/references', () => {
   });
 });
 
+describe('GitHub linked references from a folder without a remote', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-github-refs-remoteless-'));
+  const project = path.join(dataDir, 'project');
+  let app;
+  let context;
+
+  beforeAll(async () => {
+    process.env.OPENCHAMBER_DATA_DIR = dataDir;
+    fs.mkdirSync(project);
+    execFileSync('git', ['init', '-q', project]);
+    const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
+    await setGhCliDisabled(true);
+    ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
+    context = { ...readContext(project), repositoryId: '', bindingRevision: '0', primaryRemote: '' };
+    app = express();
+    registerGitHubRoutes(app, routeOptions());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  afterAll(() => {
+    if (previousDataDir === undefined) delete process.env.OPENCHAMBER_DATA_DIR;
+    else process.env.OPENCHAMBER_DATA_DIR = previousDataDir;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const serve = () => {
+    const fetch = vi.fn(async (url) => {
+      const endpoint = new URL(url);
+      if (endpoint.pathname === '/graphql') {
+        return response({ data: { a0: { issueOrPullRequest: {
+          __typename: 'Issue', number: 4, title: 'Issue 4', url: 'https://github.com/example/project/issues/4', state: 'OPEN', stateReason: null,
+          createdAt: null, updatedAt: null, body: '', author: null, comments: { totalCount: 0 }, labels: { nodes: [] },
+          repository: { name: 'project', owner: { login: 'example' } },
+        } } } });
+      }
+      throw new Error(`Unexpected GitHub request: ${endpoint.pathname}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+
+  it('finds the item the link names', async () => {
+    serve();
+    const found = await request(app).get('/api/source-control/github/references')
+      .query({ ...context, linked: '1', kind: 'issue', query: 'https://github.com/example/project/issues/4' }).expect(200);
+    expect(found.body).toMatchObject({ connected: true, repo: { owner: 'example', repo: 'project' }, items: [{ number: 4 }] });
+  });
+
+  it('never searches for text or a link on another host', async () => {
+    const fetch = serve();
+    for (const query of ['login', 'https://github.example.com/example/project/pull/4']) {
+      const none = await request(app).get('/api/source-control/github/references').query({ ...context, linked: '1', kind: 'pull', query }).expect(200);
+      expect(none.body.items).toEqual([]);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reads the status of the linked pull request, and refuses it without the link', async () => {
+    serve();
+    const query = { ...context, pulls: 'example/project#4' };
+    await request(app).get('/api/source-control/github/references/status').query({ ...query, linked: '1' }).expect(200);
+    await request(app).get('/api/source-control/github/references/status').query(query).expect(400);
+  });
+});
+
 describe('GitHub Enterprise references on a trusted enterprise checkout', () => {
   let app;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-github-refs-ghe-'));
@@ -860,8 +929,8 @@ describe('GitHub Enterprise references on a trusted enterprise checkout', () => 
     fs.writeFileSync(path.join(ghConfigDir, 'hosts.yml'), 'github.example.com:\n  user: ghe-user\n  oauth_token: gho_ghe\n');
     const { setGitHubAuth, setGhCliDisabled, setGhCliActive } = await import('../github/auth.js');
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
-    setGhCliDisabled(false);
-    setGhCliActive(true);
+    await setGhCliDisabled(false);
+    await setGhCliActive(true);
     const { setGhCliActiveForHost } = await import('../github/auth.js');
     setGhCliActiveForHost('github.example.com', true);
     process.env.PATH = `${binDirectory}${path.delimiter}${previousPath}`;
@@ -950,9 +1019,9 @@ describe('GitHub Enterprise references on a trusted enterprise checkout', () => 
       detail: expect.objectContaining({ number: 4, comments: [], pull: expect.objectContaining({ reviewDecision: 'approved', additions: 1 }) }),
     });
     // Only the named host was used: the request never touched github.com. The
-    // detail, its thread read, its review roster and its stack are four GraphQL calls to that host.
+    // detail, its thread read, its review roster, its stack and its rule bypass are five GraphQL calls to that host.
     expect(fetch.mock.calls.every(([url]) => String(url).startsWith('https://github.example.com/'))).toBe(true);
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/graphql'))).toHaveLength(4);
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/graphql'))).toHaveLength(5);
   });
 });
 
@@ -981,8 +1050,8 @@ describe('GET /api/source-control/github/pr/status with remotes on two hosts', (
     execFileSync('git', ['-C', project, 'remote', 'add', 'upstream', 'https://github.example.com/example/project.git']);
     fs.writeFileSync(path.join(ghConfigDir, 'hosts.yml'), 'github.example.com:\n  user: ghe-user\n  oauth_token: gho_upstream\n');
     const { setGitHubAuth, setGhCliDisabled, setGhCliActive, setGhCliActiveForHost } = await import('../github/auth.js');
-    setGhCliDisabled(false);
-    setGhCliActive(true);
+    await setGhCliDisabled(false);
+    await setGhCliActive(true);
     setGhCliActiveForHost('github.example.com', true);
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
     process.env.PATH = `${binDirectory}${path.delimiter}${previousPath}`;
@@ -1103,7 +1172,7 @@ describe('GET /api/source-control/github/pr/status resolves a host login per cre
     execFileSync('git', ['init', '-q', project]);
     execFileSync('git', ['-C', project, 'remote', 'add', 'origin', 'https://github.example.com/example/project.git']);
     const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
     app = express();
     registerGitHubRoutes(app, {
@@ -1209,7 +1278,7 @@ describe('POST /api/source-control/github/auth/cli toggles a GitHub Enterprise i
 
     const { isGhCliDisabledForHost, isGhCliDisabled, setGhCliDisabled } = await import('../github/auth.js');
     expect(await isGhCliDisabledForHost('github.example.com')).toBe(true);
-    setGhCliDisabled(false);
+    await setGhCliDisabled(false);
     expect(await isGhCliDisabledForHost('github.com')).toBe(false);
   });
 
@@ -1249,7 +1318,7 @@ describe('pull request head for a worktree made by number', () => {  let github;
     execFileSync('git', ['init', '-q', project]);
     execFileSync('git', ['-C', project, 'remote', 'add', 'origin', 'https://github.com/example/project.git']);
     const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
     github = registerGitHubRoutes(express(), routeOptions());
   });
@@ -1288,16 +1357,16 @@ describe('pull request head for a worktree made by number', () => {  let github;
     const previousPath = process.env.PATH;
     process.env.PATH = `${binDirectory}${path.delimiter}${previousPath}`;
     const { setGhCliActive, setGhCliDisabled } = await import('../github/auth.js');
-    setGhCliDisabled(false);
-    setGhCliActive(true);
+    await setGhCliDisabled(false);
+    await setGhCliActive(true);
     try {
       vi.stubGlobal('fetch', vi.fn(async () => response({ message: 'Server Error' }, 500)));
       await expect(github.readCurrentAccountId()).rejects.toMatchObject({ status: 500 });
       vi.stubGlobal('fetch', vi.fn(async () => response({ message: 'Bad credentials' }, 401)));
       await expect(github.readCurrentAccountId()).resolves.toBeNull();
     } finally {
-      setGhCliActive(false);
-      setGhCliDisabled(true);
+      await setGhCliActive(false);
+      await setGhCliDisabled(true);
       process.env.PATH = previousPath;
     }
   });
@@ -1345,7 +1414,7 @@ describe('POST /api/source-control/github/auth/token (GitHub Enterprise PAT)', (
     accountId = '';
     const { setGhCliDisabled } = await import('../github/auth.js');
     // No gh login in play: a PAT is the instance credential this test is about.
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     app = express();
     app.use(express.json());
     github = registerGitHubRoutes(app, routeOptions());
@@ -1530,7 +1599,7 @@ describe('GET /api/source-control/github/pr/status host answers without a creden
     // Trusted instance, but gh is not usable: the gh login is inactive and no
     // per-host PAT exists, so the route holds no credential for the host. gh is
     // switched off for this host too — an earlier suite may have activated it.
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     setGhCliActiveForHost('github.example.com', false);
     // The PAT describe above runs against the same in-process store; drop its
     // per-host credential so this suite starts from "trusted host, no credential".

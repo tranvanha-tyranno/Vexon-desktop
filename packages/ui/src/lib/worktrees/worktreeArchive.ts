@@ -1,7 +1,8 @@
 import React from 'react';
 import { create } from 'zustand';
 import { GitWorktreeRequestError, type GitWorktreeArchive } from '@/lib/api/types';
-import { canArchiveWorktrees, git } from '@/lib/gitApi';
+import { isConflictedStatusFile } from '@/components/views/git/changeStatus';
+import { canArchiveWorktrees, getGitStatus, git } from '@/lib/gitApi';
 import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -22,10 +23,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { archiveSessions, deleteSessions, moveSessionToDirectory, unarchiveSessions } from '@/sync/session-actions';
 import type { WorktreeMetadata } from '@/types/worktree';
 
-type ProjectArchives =
-  | { status: 'loading'; archives: GitWorktreeArchive[] }
-  | { status: 'ready'; archives: GitWorktreeArchive[] }
-  | { status: 'error'; archives: GitWorktreeArchive[]; error: string };
+type ProjectArchives = { archives: GitWorktreeArchive[] };
 
 type WorktreeArchivesState = { byProject: ReadonlyMap<string, ProjectArchives> };
 
@@ -47,21 +45,12 @@ export async function loadWorktreeArchives(projectPath: string): Promise<GitWork
   const request = ++listingSequence;
   latestListing.set(key, request);
   const isLatest = () => getRuntimeKey() === runtime && latestListing.get(key) === request;
-  const previous = useWorktreeArchivesStore.getState().byProject.get(key)?.archives ?? [];
-  setProjectArchives(key, { status: 'loading', archives: previous });
-  try {
-    const archives = await git.worktree.listArchives(key);
-    if (isLatest()) setProjectArchives(key, { status: 'ready', archives });
-    return archives;
-  } catch (error) {
-    if (isLatest()) {
-      setProjectArchives(key, { status: 'error', archives: previous, error: error instanceof Error ? error.message : String(error) });
-    }
-    throw error;
-  }
+  const archives = await git.worktree.listArchives(key);
+  if (isLatest()) setProjectArchives(key, { archives });
+  return archives;
 }
 
-const EMPTY: ProjectArchives = { status: 'ready', archives: [] };
+const EMPTY: ProjectArchives = { archives: [] };
 
 export const useProjectWorktreeArchives = (projectPath: string | null | undefined): ProjectArchives => {
   const key = normalizePath(projectPath ?? null);
@@ -118,6 +107,25 @@ export async function archiveWorktreeWork(input: {
   if (partial) throw partial;
 }
 
+export async function archiveWorktreeOfArchivedChats(input: {
+  project: ProjectRef;
+  worktree: WorktreeMetadata;
+  sessionIds: string[];
+  title?: string;
+}): Promise<void> {
+  markWorktreeRemoving(input.worktree.path);
+  try {
+    const teardownCommand = await resolveWorktreeTeardownCommand(input.project, input.worktree);
+    if (teardownCommand) {
+      await git.worktree.teardown(normalizePath(input.project.path) ?? input.project.path, { directory: input.worktree.path, teardownCommand });
+    }
+    await archiveProjectWorktree(input.project, input.worktree, { id: newArchiveId(), sessionIds: input.sessionIds, title: input.title });
+  } finally {
+    clearWorktreeRemoval(input.worktree.path);
+    void loadWorktreeArchives(input.project.path).catch(() => undefined);
+  }
+}
+
 export const archivedWorktreeLabel = (archive: GitWorktreeArchive): string => (
   archive.title || archive.branch || archive.path.split('/').filter(Boolean).pop() || archive.path
 );
@@ -127,6 +135,19 @@ const lastSegment = (path: string): string => normalizePath(path)?.split('/').fi
 export type WorktreeArchiveRestore =
   | { outcome: 'restored'; worktree: WorktreeMetadata; conflicts: boolean; sessionsFailed: number }
   | { outcome: 'cancelled' };
+
+const serverAppliedNothing = (error: unknown): boolean => (
+  error instanceof GitWorktreeRequestError
+  && (error.code === 'WORKTREE_ARCHIVE_NOT_APPLIED' || error.code === 'WORKTREE_ARCHIVE_NOT_FOUND')
+);
+
+const archiveWasConsumed = async (projectPath: string, id: string): Promise<boolean> => {
+  try {
+    return !(await loadWorktreeArchives(projectPath)).some((archive) => archive.id === id);
+  } catch {
+    return false;
+  }
+};
 
 const restoresInFlight = new Map<string, Promise<WorktreeArchiveRestore>>();
 
@@ -163,8 +184,14 @@ async function restoreArchivedWorktreeOnce(input: {
   try {
     ({ conflicts } = await git.worktree.restoreArchive(worktree.path, archive.id));
   } catch (error) {
-    await removeProjectWorktree(project, worktree, { deleteLocalBranch: !archive.branchExists }).catch(() => undefined);
-    throw error;
+    if (serverAppliedNothing(error)) {
+      await removeProjectWorktree(project, worktree, { deleteLocalBranch: !archive.branchExists }).catch(() => undefined);
+      void loadWorktreeArchives(project.path).catch(() => undefined);
+      throw error;
+    }
+    if (!(await archiveWasConsumed(project.path, archive.id))) throw error;
+    conflicts = await getGitStatus(worktree.path, { fresh: true })
+      .then((status) => status.files.some(isConflictedStatusFile), () => false);
   }
   noteRestoredWorktree(worktree.path);
 

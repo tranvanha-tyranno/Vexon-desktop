@@ -13,10 +13,12 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useWorkerPool } from '@/contexts/DiffWorkerProvider';
 import { ensurePierreThemeRegistered, getResolvedShikiTheme } from '@/lib/shiki/appThemeRegistry';
 import { DIFFS_HIGHLIGHTER } from '@/lib/shiki/diffsHighlighter';
+import { MAX_HIGHLIGHTED_LINE_LENGTH } from '@/components/chat/markdown/highlightsEngine';
 import { getDefaultTheme } from '@/lib/theme/themes';
 
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
+import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { hideWhitespaceChanges } from '@/lib/diff/hideWhitespaceChanges';
 import { DiffStickyScrollbar } from './DiffStickyScrollbar';
@@ -85,10 +87,13 @@ const PierreDiffViewerBody: React.FC<
   fileDiff: incomingFileDiff,
   language,
   fileName,
+  commentLabel,
   commentOrigin,
+  keptComment,
   renderSideBySide,
   wrapLines,
   layout = 'fill',
+  suspended,
   enableComments = true,
   hunkActions,
   onExpandContextRequest,
@@ -124,16 +129,19 @@ const PierreDiffViewerBody: React.FC<
   const diffInstanceRef = useRef<PierreFileDiff<DiffAnnotation> | null>(null);
   const sharedVirtualizerRef = useRef<SharedVirtualizer | null>(null);
   const instanceVirtualizerRef = useRef<Virtualizer | null>(null);
+  const pendingCodeScrollRef = useRef<number | null>(null);
 
   const {
     selection,
     setSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
     startEdit,
     deleteDraft,
     fileDrafts,
+    unfinishedLine,
     review,
     reviewUnavailable,
     reviewItems,
@@ -154,8 +162,10 @@ const PierreDiffViewerBody: React.FC<
     modified,
     incomingFileDiff,
     fileName,
+    commentLabel,
     language,
     commentOrigin,
+    keptComment,
     enableComments,
     isMobile,
     diffInstanceRef,
@@ -205,6 +215,7 @@ const PierreDiffViewerBody: React.FC<
   const fileDiff = useDiffSwapAfterHighlight(incomingFileDiff, workerPool);
 
   const scrollToLine = useDiffScrollToLine({
+    pendingCodeScrollRef,
     fileDiff,
     diffInstanceRef,
     diffContainerRef,
@@ -214,7 +225,7 @@ const PierreDiffViewerBody: React.FC<
 
   React.useImperativeHandle(handleRef, () => ({ scrollToLine, setFindHighlights }), [scrollToLine, setFindHighlights]);
   const expandOnDemand = Boolean(onExpandContextRequest) && fileDiff?.isPartial === true;
-  const expandLoading = expandOnDemand && (contextLoading || incomingFileDiff !== fileDiff);
+  const expandLoading = expandOnDemand && (contextLoading || (pendingContextExpansion !== null && incomingFileDiff !== fileDiff));
 
   const lightResolvedTheme = useMemo(() => getResolvedShikiTheme(lightTheme), [lightTheme]);
   const darkResolvedTheme = useMemo(() => getResolvedShikiTheme(darkTheme), [darkTheme]);
@@ -239,10 +250,10 @@ const PierreDiffViewerBody: React.FC<
     diffStyle: renderSideBySide ? 'split' : 'unified',
     diffIndicators: 'none',
     hunkSeparators: 'line-info-basic',
-    lineDiffType: 'none',
+    lineDiffType: 'word-line',
     maxLineDiffLength: isLargeContent ? 0 : 1000,
-    maxLineLengthForHighlighting: isLargeContent ? 1 : 1000,
-    tokenizeMaxLineLength: isLargeContent ? 1 : 1000,
+    maxLineLengthForHighlighting: isLargeContent ? 1 : MAX_HIGHLIGHTED_LINE_LENGTH,
+    tokenizeMaxLineLength: isLargeContent ? 1 : MAX_HIGHLIGHTED_LINE_LENGTH,
     collapsedContextThreshold: 0,
     expansionLineCount: 20,
     overflow: wrapLines ? 'wrap' : 'scroll',
@@ -276,6 +287,8 @@ const PierreDiffViewerBody: React.FC<
   });
 
   useDiffInstance({
+    suspended,
+    pendingCodeScrollRef,
     diffRootRef,
     diffContainerRef,
     diffInstanceRef,
@@ -302,6 +315,7 @@ const PierreDiffViewerBody: React.FC<
   });
 
   useShadowRootPass({
+    suspended,
     diffContainerRef,
     forceUpdate,
     applyFindHighlights,
@@ -313,6 +327,7 @@ const PierreDiffViewerBody: React.FC<
   });
 
   useContextExpansion({
+    suspended,
     diffContainerRef,
     diffInstanceRef,
     requestTrailingExpansionRef,
@@ -321,6 +336,10 @@ const PierreDiffViewerBody: React.FC<
     expandLoading,
     onExpandContextRequest,
     pendingContextExpansion,
+    unfinishedLine,
+    unfinishedSide: selection?.side ?? 'additions',
+    original,
+    modified,
   });
 
   if (typeof window === 'undefined') {
@@ -334,8 +353,9 @@ const PierreDiffViewerBody: React.FC<
       selection={selection}
       editingDraftId={editingDraftId}
       commentText={commentText}
+      commentImages={commentImages}
       onTextChange={setCommentText}
-      fileLabel={fileName ?? ''}
+      fileLabel={commentLabel ?? fileName ?? ''}
       onSave={handleSaveComment}
       onCancel={handleCancelComment}
       review={review}
@@ -343,12 +363,12 @@ const PierreDiffViewerBody: React.FC<
       reviewField={reviewField}
       excerptOf={excerptOf}
       onEdit={(draft) => {
+        startEdit(draft);
         applySelection({
           start: draft.startLine,
           end: draft.endLine,
           side: draft.side === 'original' ? 'deletions' : 'additions',
         });
-        startEdit(draft);
       }}
       onDelete={deleteDraft}
     />
@@ -374,7 +394,7 @@ const PierreDiffViewerBody: React.FC<
           </ScrollableOverlay>
           {commentOverlays}
           {reviewUnavailable ? (
-            <p className="px-3 py-1.5 typography-meta text-[var(--status-warning)]">{t('review.threadsUnavailable')}</p>
+            <p className="flex items-start gap-1.5 px-3 py-1.5 typography-meta text-foreground"><Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning)]" /><span className="min-w-0">{t('review.threadsUnavailable')}</span></p>
           ) : null}
           {hunkActionPortals}
         </div>
@@ -389,7 +409,7 @@ const PierreDiffViewerBody: React.FC<
     </div>
     <DiffStickyScrollbar containerRef={diffContainerRef} />
     {reviewUnavailable ? (
-      <p className="px-3 py-1.5 typography-meta text-[var(--status-warning)]">{t('review.threadsUnavailable')}</p>
+      <p className="flex items-start gap-1.5 px-3 py-1.5 typography-meta text-foreground"><Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning)]" /><span className="min-w-0">{t('review.threadsUnavailable')}</span></p>
     ) : null}
     {commentOverlays}
     {hunkActionPortals}

@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from './outbound-proxy.js';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -6,10 +7,20 @@ import { pathToFileURL } from 'url';
 import { getWebPackagePaths } from './web-package-paths.js';
 import { fetchUpdateNotes } from './changelog/update-notes.js';
 import { compareVersions } from './version-order.js';
-import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
-
+import { detectPackageManagerInWorker, getCommandOutput, getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
+import {
+  getComparablePaths,
+  getNpmGlobalNodeModulesRoot,
+  getNpmPrefixArgs,
+  normalizePathForComparison,
+  quotePosixShellArg,
+  resolveCustomNpmGlobalPrefix,
+  sharesAnyPath,
+} from './npm-install-prefix.js';
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
-import type { JsonObject, JsonValue } from './shared/json-values.js';
+import { parseJsonFileText, type JsonObject, type JsonValue } from './shared/json-values.js';
+
+export { getNpmUpdatePermissionError } from './npm-update-permissions.js';
 
 type VersionValue = JsonValue | undefined;
 type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
@@ -66,9 +77,41 @@ const PACKAGE_NAME = '@openchamber/web';
 const PACKAGE_PATH_SEGMENTS = PACKAGE_NAME.split('/');
 const GITHUB_RELEASES_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases';
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/tranvanha-tyranno/Vexon-desktop/releases';
-let cachedDetection: { packageManager: PackageManager; reason: DetectionReason } | null = null;
+let cachedDetection: PackageManagerDetection | null = null;
 
 const UPDATE_CHECK_URL = process.env.OPENCHAMBER_UPDATE_API_URL || `${GITHUB_RELEASES_API_URL}/latest`;
+
+function getOpenChamberConfigDir() {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA;
+    if (appData) return path.join(appData, 'openchamber');
+  }
+
+  return path.join(os.homedir(), '.config', 'openchamber');
+}
+
+function sanitizeInstallScope(scope: string) {
+  if (scope === 'desktop-electron' || scope === 'vscode' || scope === 'web' || scope === 'mobile-capacitor') return scope;
+  return 'web';
+}
+
+export function getOrCreateInstallId(scope = 'web') {
+  const configDir = getOpenChamberConfigDir();
+  const normalizedScope = sanitizeInstallScope(scope);
+  const idPath = path.join(configDir, `install-id-${normalizedScope}`);
+
+  try {
+    const existing = fs.readFileSync(idPath, 'utf8').trim();
+    if (existing) return existing;
+  } catch {
+    void 0;
+  }
+
+  const installId = crypto.randomUUID();
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(idPath, `${installId}\n`, { encoding: 'utf8', mode: 0o600 });
+  return installId;
+}
 
 function mapPlatform(value: string) {
   if (value === 'darwin') return 'macos';
@@ -93,7 +136,7 @@ const CANARY_ANDROID_APK_RE = /^(?:Vexon|OpenChamber)-(\d+\.\d+\.\d+-canary\.\d+
 
 async function fetchCanaryAndroidApk() {
   try {
-    const response = await fetch(`${GITHUB_RELEASES_API_URL}/tags/canary`, {
+    const response = await fetchWithOutboundProxy(`${GITHUB_RELEASES_API_URL}/tags/canary`, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'openchamber-update-check',
@@ -114,7 +157,7 @@ async function fetchCanaryAndroidApk() {
     }
     if (!newest) return { newest: null };
     const mirrorUrl = `${CANARY_MIRROR_URL}${newest.name}`;
-    const mirrored = await fetch(mirrorUrl, { method: 'HEAD', signal: AbortSignal.timeout(3000) }).then((head) => head.ok, () => false);
+    const mirrored = await fetchWithOutboundProxy(mirrorUrl, { method: 'HEAD', signal: AbortSignal.timeout(3000) }).then((head) => head.ok, () => false);
     return { newest: { version: newest.version, url: mirrored ? mirrorUrl : newest.url } };
   } catch {
     return null;
@@ -123,7 +166,7 @@ async function fetchCanaryAndroidApk() {
 
 async function checkForUpdatesFromApi(currentVersion: VersionValue, _options: UpdateCheckOptions = {}) {
   try {
-    const response = await fetch(UPDATE_CHECK_URL, {
+    const response = await fetchWithOutboundProxy(UPDATE_CHECK_URL, {
       method: 'GET',
       headers: {
         Accept: 'application/vnd.github+json',
@@ -178,47 +221,11 @@ async function checkForUpdatesFromApi(currentVersion: VersionValue, _options: Up
   }
 }
 
-function normalizePathForComparison(filePath: string) {
-  if (!filePath) return null;
-  const normalized = path.normalize(path.resolve(filePath));
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
-}
-
-function getComparablePaths(filePath: string) {
-  const paths = new Set<string>();
-  const normalized = normalizePathForComparison(filePath);
-  if (normalized) {
-    paths.add(normalized);
-  }
-
-  try {
-    const realPath = fs.realpathSync.native ? fs.realpathSync.native(filePath) : fs.realpathSync(filePath);
-    const normalizedRealPath = normalizePathForComparison(realPath);
-    if (normalizedRealPath) {
-      paths.add(normalizedRealPath);
-    }
-  } catch {
-    void 0;
-  }
-
-  return paths;
-}
-
-function pathSetContains(a: Set<string>, b: Set<string>) {
-  for (const value of a) {
-    if (b.has(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function getCurrentPackagePath(): string {
   return getWebPackagePaths().root;
 }
 
 function getPackagePathForGlobalRoot(rootPath: string) {
-  if (!rootPath) return null;
   return path.join(rootPath, ...PACKAGE_PATH_SEGMENTS);
 }
 
@@ -232,26 +239,6 @@ function getUniquePaths(paths: string[]) {
     result.push(path.resolve(value));
   }
   return result;
-}
-
-function getCommandOutput(command: string, args: string[]) {
-  try {
-    const result = spawnPackageManagerProbe(command, args, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 10000,
-      ...getSpawnSyncBaseOptions(),
-    });
-
-    if (result.status !== 0) {
-      return null;
-    }
-
-    const stdout = result.stdout.trim();
-    return stdout || null;
-  } catch {
-    return null;
-  }
 }
 
 function getGlobalBinDirs(pm: string) {
@@ -353,20 +340,23 @@ function getOwnedPackagePathsFromGlobalBins(pm: string) {
   return getUniquePaths(packagePaths);
 }
 
-function detectPackageManagerFromCurrentInstallPath() {
-  return detectPackageManagerFromInstallPath(getCurrentPackagePath());
-}
-
 function packageManagerOwnsCurrentInstall(pm: string) {
-  const currentPackagePaths = getComparablePaths(getCurrentPackagePath());
+  const currentPackagePath = getCurrentPackagePath();
+  const currentPackagePaths = getComparablePaths(currentPackagePath);
   const candidatePackagePaths = [
     ...getGlobalNodeModulesRoots(pm).map(getPackagePathForGlobalRoot),
     ...getOwnedPackagePathsFromGlobalBins(pm),
   ];
 
   for (const candidatePath of candidatePackagePaths) {
-    if (!candidatePath) continue;
-    if (pathSetContains(currentPackagePaths, getComparablePaths(candidatePath))) {
+    if (sharesAnyPath(currentPackagePaths, getComparablePaths(candidatePath))) {
+      return true;
+    }
+  }
+
+  if (pm === 'npm') {
+    const pmCommand = resolvePackageManagerCommand('npm');
+    if (isCommandAvailable(pmCommand) && resolveCustomNpmGlobalPrefix(pmCommand, currentPackagePath) !== null) {
       return true;
     }
   }
@@ -375,21 +365,28 @@ function packageManagerOwnsCurrentInstall(pm: string) {
 }
 
 function describeDetection(packageManager: PackageManager, reason: DetectionReason): PackageManagerDetection {
+  const packagePath = getCurrentPackagePath();
+  const packageManagerCommand = resolvePackageManagerCommand(packageManager);
+  const customNpmPrefix = packageManager === 'npm' && isCommandAvailable(packageManagerCommand)
+    ? resolveCustomNpmGlobalPrefix(packageManagerCommand, packagePath)
+    : null;
   return {
     packageManager,
     reason,
-    packagePath: getCurrentPackagePath(),
-    packageManagerCommand: resolvePackageManagerCommand(packageManager),
-    globalNodeModulesRoot: getGlobalNodeModulesRoots(packageManager)[0] || null,
+    packagePath,
+    packageManagerCommand,
+    globalNodeModulesRoot: customNpmPrefix
+      ? getNpmGlobalNodeModulesRoot(customNpmPrefix)
+      : (getGlobalNodeModulesRoots(packageManager)[0] || null),
   };
 }
 
 function rememberDetection(packageManager: PackageManager, reason: DetectionReason) {
-  cachedDetection = { packageManager, reason };
-  return describeDetection(packageManager, reason);
+  cachedDetection = describeDetection(packageManager, reason);
+  return { ...cachedDetection };
 }
 
-export function detectPackageManagerDetails(): PackageManagerDetection {
+export function detectPackageManagerDetails(fromWorker?: PackageManagerDetection): PackageManagerDetection {
   if (process.env.OPENCHAMBER_RUNTIME === 'desktop') {
     return {
       packageManager: 'electron',
@@ -400,9 +397,8 @@ export function detectPackageManagerDetails(): PackageManagerDetection {
     };
   }
 
-  if (cachedDetection) {
-    return describeDetection(cachedDetection.packageManager, cachedDetection.reason);
-  }
+  cachedDetection ??= fromWorker ?? null;
+  if (cachedDetection) return { ...cachedDetection };
 
   const forcedPm = process.env.OPENCHAMBER_PACKAGE_MANAGER?.trim();
   if (forcedPm && isPackageManager(forcedPm)) {
@@ -411,7 +407,7 @@ export function detectPackageManagerDetails(): PackageManagerDetection {
     }
   }
 
-  const installPathPm = detectPackageManagerFromCurrentInstallPath();
+  const installPathPm = detectPackageManagerFromInstallPath(getCurrentPackagePath());
   if (installPathPm && packageManagerOwnsCurrentInstall(installPathPm)) {
     return rememberDetection(installPathPm, 'install-path-owner');
   }
@@ -479,11 +475,10 @@ export function isUnmanagedInstall() {
 }
 
 export function detectPackageManager() {
-  return detectPackageManagerDetails().packageManager;
+  return (cachedDetection ?? detectPackageManagerDetails()).packageManager;
 }
 
 function detectPackageManagerFromInstallPath(pkgPath: string) {
-  if (!pkgPath) return null;
   const normalized = pkgPath.replace(/\\/g, '/').toLowerCase();
   if (normalized.includes('/.pnpm/') || normalized.includes('/pnpm/') || normalized.includes('/pnpm-store/')) return 'pnpm';
   if (normalized.includes('/.yarn/')) return 'yarn';
@@ -564,7 +559,7 @@ function isCommandAvailable(command: string) {
   }
 }
 
-function getGlobalListArgs(pm: string) {
+function getGlobalListArgs(pm: string, pmCommand: string) {
   switch (pm) {
     case 'pnpm':
       return ['list', '-g', '--depth=0', PACKAGE_NAME];
@@ -573,14 +568,14 @@ function getGlobalListArgs(pm: string) {
     case 'bun':
       return ['pm', 'ls', '-g'];
     default:
-      return ['list', '-g', '--depth=0', PACKAGE_NAME];
+      return ['list', '-g', ...getNpmPrefixArgs(pmCommand, getCurrentPackagePath()), '--depth=0', PACKAGE_NAME];
   }
 }
 
 function isPackageInstalledWith(pm: string) {
   try {
     const pmCommand = resolvePackageManagerCommand(pm);
-    const args = getGlobalListArgs(pm);
+    const args = getGlobalListArgs(pm, pmCommand);
 
     const result = spawnPackageManagerProbe(pmCommand, args, {
       encoding: 'utf8',
@@ -601,7 +596,7 @@ const GLOBAL_VERSION_PATTERN = /@openchamber\/web[@\s]+v?(\d[\w.+-]*)/;
 function getInstalledGlobalVersion(pm: string) {
   try {
     const pmCommand = resolvePackageManagerCommand(pm);
-    const result = spawnPackageManagerProbe(pmCommand, getGlobalListArgs(pm), {
+    const result = spawnPackageManagerProbe(pmCommand, getGlobalListArgs(pm, pmCommand), {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 10000,
@@ -642,8 +637,10 @@ export function getUpdateCommand(pm: string = detectPackageManager(), options: U
       return `${pmCommand} global add ${PACKAGE_NAME}${versionSpec}`;
     case 'bun':
       return `${pmCommand} add -g ${PACKAGE_NAME}${versionSpec}`;
-    default:
-      return `${pmCommand} install -g ${PACKAGE_NAME}${versionSpec}`;
+    default: {
+      const prefixArgs = getNpmPrefixArgs(resolvedCommand, getCurrentPackagePath()).map(quotePosixShellArg);
+      return [pmCommand, 'install', '-g', ...prefixArgs, `${PACKAGE_NAME}${versionSpec}`].join(' ');
+    }
   }
 }
 
@@ -668,7 +665,7 @@ function getSettingsFilePath() {
 
 export function readUpdateChannel(currentVersion = getCurrentVersion()) {
   try {
-    const settings: JsonValue = JSON.parse(fs.readFileSync(getSettingsFilePath(), 'utf8'));
+    const settings: JsonValue = parseJsonFileText(fs.readFileSync(getSettingsFilePath(), 'utf8'));
     if (hasJsonFields(settings) && isText(settings.serverUpdateChannel) && UPDATE_CHANNELS.has(settings.serverUpdateChannel)) return settings.serverUpdateChannel;
   } catch {
     void 0;
@@ -678,7 +675,7 @@ export function readUpdateChannel(currentVersion = getCurrentVersion()) {
 
 async function fetchDistTags(): Promise<Record<string, VersionValue> | null> {
   try {
-    const response = await fetch(`${GITHUB_RELEASES_API_URL}/latest`, {
+    const response = await fetchWithOutboundProxy(`${GITHUB_RELEASES_API_URL}/latest`, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'vexon-update-check',
@@ -706,7 +703,7 @@ export async function fetchRequiredOpenCodeVersion(version: VersionValue) {
   if (!target) return null;
   try {
     const request = resolveNpmRegistryRequest(PACKAGE_NAME, target);
-    const response = await fetch(request.url, {
+    const response = await fetchWithOutboundProxy(request.url, {
       headers: { Accept: 'application/json', ...request.headers },
       signal: AbortSignal.timeout(10000),
     });
@@ -721,11 +718,11 @@ export async function fetchRequiredOpenCodeVersion(version: VersionValue) {
 
 async function getLatestVersion() {
   const tags = await fetchDistTags();
-  return (hasJsonFields(tags) && tags.latest) || null;
+  return tags instanceof Error ? tags : (hasJsonFields(tags) && tags.latest) || null;
 }
 
 async function fetchChangelogNotes(fromVersion: VersionValue, toVersion: VersionValue) {
-  return (await fetchUpdateNotes<VersionValue>(fromVersion, toVersion, compareVersions)) ?? undefined;
+  return (await fetchUpdateNotes<VersionValue>(fromVersion, toVersion, compareVersions, { fetch: fetchWithOutboundProxy })) ?? undefined;
 }
 
 async function checkChannelForUpdates(channel: string, currentVersion: VersionValue, options: UpdateCheckOptions) {
@@ -733,8 +730,8 @@ async function checkChannelForUpdates(channel: string, currentVersion: VersionVa
     checkForUpdatesFromApi(currentVersion, options),
     fetchDistTags(),
   ]);
-  if (!distTags) {
-    return { available: false, currentVersion, error: 'Unable to determine versions' };
+  if (distTags instanceof Error) {
+    return { available: false, currentVersion, error: distTags.message };
   }
   const target = normalizeTargetVersion(hasJsonFields(distTags) ? (channel === 'canary' ? distTags.canary : distTags.latest) : undefined);
   if (!target) {
@@ -752,7 +749,8 @@ async function checkChannelForUpdates(channel: string, currentVersion: VersionVa
 
 export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise<UpdateCheckResult> {
   const currentVersion = options.currentVersion || getCurrentVersion();
-  const pm = detectPackageManager();
+  const detection = cachedDetection ?? await detectPackageManagerInWorker(detectPackageManagerDetails);
+  const pm = detection.packageManager;
   const appType = normalizeAppType(options.appType);
   const platform = normalizePlatform(options.platform);
 
@@ -791,9 +789,8 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise
     if (remote) {
       if (remote.available && appType === 'web') {
         const npmLatest = await getLatestVersion();
-        if (!npmLatest || compareVersions(npmLatest, remote.version) < 0) {
-          remote.available = false;
-        }
+        if (npmLatest instanceof Error) return { available: false, currentVersion, error: npmLatest.message };
+        if (!npmLatest || compareVersions(npmLatest, remote.version) < 0) remote.available = false;
       }
       return {
         ...remote,
@@ -804,7 +801,7 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise
   }
 
   const latestVersion = await getLatestVersion();
-
+  if (latestVersion instanceof Error) return { available: false, currentVersion, error: latestVersion.message };
   if (!latestVersion || currentVersion === 'unknown') {
     return {
       available: false,

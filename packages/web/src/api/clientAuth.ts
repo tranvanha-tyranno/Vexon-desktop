@@ -2,8 +2,6 @@ import type {
   ClientAuthAPI,
   PairingSessionCreateResult,
   PendingPairingRecord,
-  RemoteClientCreateResult,
-  RemoteClientPurgeRevokedResult,
   RemoteClientRecord,
   RelayHostStatus,
   RemoteClientRevokeResult,
@@ -40,25 +38,13 @@ export const createWebClientAuthAPI = (): ClientAuthAPI => ({
     return Array.isArray(payload.clients) ? payload.clients : [];
   },
 
-  async createClient(input = {}): Promise<RemoteClientCreateResult> {
-    const response = await runtimeFetch('/api/client-auth/clients', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ label: input.label ?? '' }),
-    });
-    const payload = await jsonOrNull<RemoteClientCreateResult & { error?: string }>(response);
-    if (!response.ok || !payload?.client || typeof payload.token !== 'string') {
-      throw new Error(payload?.error || response.statusText || 'Failed to create remote client token');
-    }
-    return payload;
-  },
-
   async createPairingSession(input = {}): Promise<PairingSessionCreateResult> {
     const response = await runtimeFetch('/api/client-auth/pairing/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         label: input.label ?? '',
+        ...(input.clientName ? { clientName: input.clientName } : {}),
         ...(input.allowedClientKinds ? { allowedClientKinds: input.allowedClientKinds } : {}),
         ...(input.serverUrl ? { serverUrl: input.serverUrl } : {}),
         ...(typeof input.includeRelay === 'boolean' ? { includeRelay: input.includeRelay } : {}),
@@ -120,19 +106,19 @@ export const createWebClientAuthAPI = (): ClientAuthAPI => ({
     return payload;
   },
 
+  async setAgentsOff(id: string, agentsOff: boolean): Promise<void> {
+    const response = await runtimeFetch(`/api/client-auth/clients/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ agentsOff }),
+    });
+    if (response.ok) return;
+    const payload = await jsonOrNull<{ error?: string }>(response);
+    throw new Error(payload?.error || response.statusText || 'Failed to change what this computer may do');
+  },
+
   getRelayHostStatus: () => requestRelayHostStatus('/api/openchamber/relay/status', 'GET'),
 
   resetRelayIdentity: () => requestRelayHostStatus('/api/openchamber/relay/reset-identity', 'POST'),
 
-  async purgeRevokedClients(): Promise<RemoteClientPurgeRevokedResult> {
-    const response = await runtimeFetch('/api/client-auth/clients', {
-      method: 'DELETE',
-      headers: { Accept: 'application/json' },
-    });
-    const payload = await jsonOrNull<RemoteClientPurgeRevokedResult & { error?: string }>(response);
-    if (!response.ok || !payload) {
-      throw new Error(payload?.error || response.statusText || 'Failed to clear revoked clients');
-    }
-    return payload;
-  },
 });

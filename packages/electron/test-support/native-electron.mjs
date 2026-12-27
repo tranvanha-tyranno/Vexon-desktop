@@ -6,9 +6,9 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
   const handlers = new Map();
   const nativeSession = Object.assign(new EventEmitter(), {
     getUserAgent: () => 'Chrome/145.0.0.0', setUserAgent() {}, registerPreloadScript() {},
-    clearCache: async () => {}, getPreloads: () => [], setPreloads() {},
+    clearCache: async () => {},
     setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
-    setDevicePermissionHandler() {}, setDisplayMediaRequestHandler() {},
+    setDevicePermissionHandler() {},
     webRequest: { onBeforeSendHeaders() {}, onHeadersReceived() {} },
   });
   const app = Object.assign(new EventEmitter(), {
@@ -28,6 +28,7 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
       this.options = options;
       this.webContents = Object.assign(new EventEmitter(), {
         id: this.id, session: nativeSession, getURL: () => this.url || '',
+        ipc: Object.assign(new EventEmitter(), { handle: (name, handler) => handlers.set(`${this.id}:${name}`, handler) }),
         isDestroyed: () => this.isDestroyed(),
         setWindowOpenHandler() {}, send() {}, setZoomMode() {},
         executeJavaScript: async () => {}, insertCSS: async () => '',
@@ -44,6 +45,7 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
     isMaximized() { return false; }
     isFullScreen() { return false; }
     getBounds() { return { x: 0, y: 0, width: 1280, height: 800 }; }
+    getNormalBounds() { return { x: 0, y: 0, width: 1280, height: 800 }; }
     show() {}
     focus() {}
     setTitle() {}

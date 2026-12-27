@@ -12,6 +12,7 @@ import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
+import { VSCodeTrustReviewListener } from './VSCodeTrustReviewListener';
 import { VSCodeLayout } from '@/components/layout/VSCodeLayout';
 import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
@@ -138,12 +139,13 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory={isSettingsPanel ? '' : currentDirectory || ''}>
         <RuntimeAPIProvider apis={apis}>
           <FireworksProvider>
-            <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+            <TooltipProvider skipDelayDuration={150}>
               <div className="h-full text-foreground bg-background">
                 {isSettingsPanel ? <VSCodeSettings /> : (
                   <>
                     <SyncAppEffects backgroundWorkEnabled />
                     <VSCodeLayout />
+                    <VSCodeTrustReviewListener />
                   </>
                 )}
                 <AppLinkConfirmDialog />

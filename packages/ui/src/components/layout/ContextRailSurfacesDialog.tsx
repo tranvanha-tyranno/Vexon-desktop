@@ -1,7 +1,7 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
-import { selectWorkflowsShown } from '@/lib/workflows/availability';
+import { selectWorkflowsSurfaceAvailable } from '@/lib/workflows/availability';
 import { SettingsSortableVisibilityList } from '@/components/sections/shared/SettingsSortableVisibilityList';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,7 +26,7 @@ export const ContextRailSurfacesDialog: React.FC<{
   const setHiddenSurfaces = useUIStore((state) => state.setContextRailHiddenSurfaces);
 
   const guestSurfaces = useGuestSurfaces();
-  const workflowsAvailable = useUIStore(selectWorkflowsShown);
+  const workflowsAvailable = useUIStore(selectWorkflowsSurfaceAvailable);
   const surfaces = React.useMemo(
     () => sortContextSurfaces(contextRailOrder, guestSurfaces).filter((surface) => workflowsAvailable || surface.id !== 'workflows'),
     [contextRailOrder, guestSurfaces, workflowsAvailable],
@@ -79,21 +79,14 @@ export const ContextRailSurfacesDialog: React.FC<{
           onDraggingChange={(next) => { dragging.current = next; }}
         />
 
-        {!allVisible ? (
-          <div className="flex items-center justify-between border-t pt-3">
-            {noneVisible ? (
-              <span className="text-xs text-destructive">{t('contextRail.configure.noneWarning')}</span>
-            ) : <span />}
-            <Button
-              variant="link"
-              size="xs"
-              onClick={() => setHiddenSurfaces([])}
-              className="normal-case text-muted-foreground hover:text-foreground"
-            >
-              {t('contextRail.configure.showAll')}
-            </Button>
-          </div>
-        ) : null}
+        <div className="flex items-center justify-between border-t pt-3">
+          {noneVisible ? (
+            <span className="text-xs text-destructive">{t('contextRail.configure.noneWarning')}</span>
+          ) : <span />}
+          <Button variant="ghost" size="xs" onClick={() => setHiddenSurfaces([])} disabled={allVisible} className="shrink-0">
+            {t('contextRail.configure.showAll')}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -37,7 +37,7 @@ export const MobileStatusPane: React.FC<{
   const showNothing = !layout.allSectionsHidden && renderedSections === 0;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div data-theme-part="work-status" className="relative flex h-full min-h-0 flex-col">
       {visible && !layout.allSectionsHidden ? (
         <LeaveWorkStatusContext.Provider value={onLeave}>
           <WorkStatusTouchContext.Provider value>
@@ -67,7 +67,7 @@ export const MobileStatusPane: React.FC<{
             {layout.allSectionsHidden ? t('chat.workStatus.sections.allHidden') : t('chat.workStatus.mobileEmpty')}
           </span>
           {layout.allSectionsHidden ? (
-            <Button variant="link" size="sm" onClick={() => onSectionsDialogOpenChange(true)} className="mt-2 normal-case text-muted-foreground hover:text-foreground">
+            <Button variant="link" size="sm" onClick={() => onSectionsDialogOpenChange(true)} className="mt-2 normal-case text-muted-foreground hover:text-foreground active:text-foreground">
               {t('chat.workStatus.sections.open')}
             </Button>
           ) : null}

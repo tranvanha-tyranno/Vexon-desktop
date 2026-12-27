@@ -3,9 +3,13 @@ import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import { defaultEditorAutoCorrect } from '@/components/chat/composer/editor/autocorrect';
+import { I18nProvider } from '@/lib/i18n';
+import { useUIStore } from '@/stores/useUIStore';
 import { ReferenceMarkdownEditor } from './ReferenceMarkdownEditor';
 
 const wordModifier = /Mac/.test(navigator.platform) ? { altKey: true } : { ctrlKey: true };
+const platformAutoCorrect = defaultEditorAutoCorrect();
 
 describe('a host item text edited in the composer editor', () => {
     let browser: Window;
@@ -44,15 +48,17 @@ describe('a host item text edited in the composer editor', () => {
     });
 
     const show = async (value = 'First line\n\nA `code` block stays Markdown.', onChange = (_value: string) => {}, autoFocus = false) => act(async () => root.render(
-        <ReferenceMarkdownEditor
-            value={value}
-            onChange={onChange}
-            autoFocus={autoFocus}
-            onSubmit={() => { saves += 1; }}
-            onCancel={() => { cancels += 1; }}
-            placeholder="Description"
-            aria-label="Description"
-        />,
+        <I18nProvider>
+            <ReferenceMarkdownEditor
+                value={value}
+                onChange={onChange}
+                autoFocus={autoFocus}
+                onSubmit={() => { saves += 1; }}
+                onCancel={() => { cancels += 1; }}
+                placeholder="Description"
+                aria-label="Description"
+            />
+        </I18nProvider>,
     ));
 
     const press = async (key: string, init: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {
@@ -62,6 +68,31 @@ describe('a host item text edited in the composer editor', () => {
             field.dispatchEvent(new browser.KeyboardEvent('keydown', { key, code: key === 'Escape' ? 'Escape' : 'Enter', bubbles: true, cancelable: true, ...init }));
         });
     };
+
+    /** The editor's height cap is measured from the line height its CSS resolves; happy-dom loads no CSS. */
+    const withLineHeight = async (lineHeight: string, run: () => Promise<void>) => {
+        const original = globalThis.getComputedStyle;
+        Object.defineProperty(globalThis, 'getComputedStyle', {
+            configurable: true,
+            writable: true,
+            // SAFETY: the stub answers only `lineHeight`, the single property ComposerEditor's height cap reads; the real style object is returned for every other element.
+            value: (element: Element) => element instanceof HTMLElement && element.classList.contains('cm-content')
+                ? ({ lineHeight } as CSSStyleDeclaration)
+                : original(element),
+        });
+        try {
+            await run();
+        } finally {
+            Object.defineProperty(globalThis, 'getComputedStyle', { configurable: true, writable: true, value: original });
+        }
+    };
+
+    test("draws Markdown at the body's type and caps both host-text editors at the same 12 lines", async () => {
+        // 21px is the used line height of --text-markdown at the default zoom.
+        await withLineHeight('21px', () => show());
+        expect(host.querySelector('.composer-editor')?.className).toContain('typography-markdown');
+        expect(host.querySelector<HTMLElement>('.cm-scroller')?.style.maxHeight).toBe('252px');
+    });
 
     test('shows the Markdown source it was given', async () => {
         await show();
@@ -83,6 +114,17 @@ describe('a host item text edited in the composer editor', () => {
         expect(saves).toBe(0);
     });
 
+    test('an IME confirming Enter neither saves nor cancels', async () => {
+        await show();
+        const field = browser.document.querySelector('[contenteditable]');
+        if (!field) throw new Error('Expected the editor');
+        await act(async () => {
+            field.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, isComposing: true, bubbles: true, cancelable: true }));
+        });
+        expect(saves).toBe(0);
+        expect(cancels).toBe(0);
+    });
+
     test('word backspace deletes a mixed-script word as one group', async () => {
         let value = '检查openchamber的配置';
         await show(value, (next) => { value = next; }, true);
@@ -92,5 +134,21 @@ describe('a host item text edited in the composer editor', () => {
             key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true, ...wordModifier,
         }));
         expect(value).toBe('');
+    });
+
+    test('the keyboard corrects the text on a phone only', async () => {
+        const wasMobile = useUIStore.getState().isMobile;
+        const setMobile = (isMobile: boolean) => act(async () => useUIStore.setState({ isMobile }));
+        const keyboard = () => ['autocorrect', 'autocapitalize', 'spellcheck']
+            .map((name) => host.querySelector('.cm-content')?.getAttribute(name));
+        try {
+            await setMobile(false);
+            await show();
+            expect(keyboard()).toEqual([platformAutoCorrect, 'none', 'true']);
+            await setMobile(true);
+            expect(keyboard()).toEqual(['on', 'sentences', 'true']);
+        } finally {
+            await setMobile(wasMobile);
+        }
     });
 });

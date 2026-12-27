@@ -347,7 +347,7 @@ export const createMessageSearchIndexer = ({
         try {
           await syncSession(job.sessionId, job.directory);
         } catch (error) {
-          logger.warn?.('[message-search] could not index a session:', (hasMessage(error) ? error.message : undefined) ?? error);
+          if (!stopped) logger.warn?.('[message-search] could not index a session:', (hasMessage(error) ? error.message : undefined) ?? error);
         }
         if (job.fromBackfill) {
           backfill = { ...backfill, done: backfill.done + 1 };
@@ -397,7 +397,7 @@ export const createMessageSearchIndexer = ({
         }
       }
     } catch (error) {
-      logger.warn?.('[message-search] could not list sessions:', (hasMessage(error) ? error.message : undefined) ?? error);
+      if (!stopped) logger.warn?.('[message-search] could not list sessions:', (hasMessage(error) ? error.message : undefined) ?? error);
       return;
     }
     if (run !== backfillRun || stopped) return;
@@ -409,12 +409,21 @@ export const createMessageSearchIndexer = ({
       return;
     }
     if (run !== backfillRun || stopped) return;
+    let deletedCount = 0;
     for (const id of await store.sessionIds()) {
       if (run !== backfillRun || stopped) return;
       if (listed.has(id)) continue;
       if (id === undefined) throw new TypeError('Missing id column in search index');
       await store.deleteSession(id);
       recordSessionDeletion(id);
+      deletedCount += 1;
+    }
+    if (deletedCount > 0) {
+      try {
+        await store.optimizeFts?.();
+      } catch (error) {
+        logger.warn?.('[message-search] FTS optimize failed:', (hasMessage(error) ? error.message : undefined) ?? error);
+      }
     }
     let queued = 0;
     for (const rawSession of listed.values()) {

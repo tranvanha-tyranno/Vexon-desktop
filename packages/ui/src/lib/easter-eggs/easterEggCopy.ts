@@ -21,6 +21,8 @@ const LOADERS = {
   ar: () => import('./copy/ar'),
   he: () => import('./copy/he'),
   vi: () => import('./copy/vi'),
+  it: () => import('./copy/it'),
+  gl: () => import('./copy/gl'),
 } satisfies Record<Exclude<Locale, 'en'>, () => Promise<{ copy: EasterEggCopy }>>;
 
 const useCopyStore = create<{ byLocale: Partial<Record<Locale, EasterEggCopy>> }>(() => ({ byLocale: { en: enCopy } }));

@@ -1,5 +1,7 @@
 import { getLanguageFromExtension } from '@/lib/toolHelpers';
 import { FILE_TYPE_ICON_IDS } from '@/lib/fileTypeIconIds';
+import { readBundledTextAsset } from '@/lib/runtime-fetch';
+import fileTypeSpriteUrl from '../assets/icons/file-types/sprite.svg?url';
 
 type ThemeVariant = 'light' | 'dark';
 
@@ -8,6 +10,12 @@ const FILE_TYPE_SPRITE_ROOT_ID = 'oc-file-type-icon-sprite-root';
 const hasDocument = (): boolean => typeof document !== 'undefined';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+let readSprite = (): Promise<string> => readBundledTextAsset(new URL(fileTypeSpriteUrl, import.meta.url).href);
+
+export const setFileTypeSpriteReader = (read: () => Promise<string>): void => {
+  readSprite = read;
+};
 
 let symbolMarkup: Map<string, string> | null = null;
 let spriteRequested = false;
@@ -80,9 +88,12 @@ const loadSprite = (): void => {
     return;
   }
   spriteRequested = true;
-  void import('../assets/icons/file-types/sprite.svg?raw').then(
-    (module) => {
-      const index = indexSprite(module.default);
+  void readSprite().then((spriteContent) => {
+    const index = indexSprite(spriteContent);
+    if (index.size === 0) throw new Error('the icon sprite holds no symbols');
+    return index;
+  }).then(
+    (index) => {
       symbolMarkup = index;
       if (!hasDocument()) return;
       for (const id of pendingSymbols) mountSymbol(id, index);
@@ -227,12 +238,6 @@ const languageIconMap: Record<string, string> = {
 };
 
 const extensionIconMap: Record<string, string> = {
-  yml: 'yaml',
-  mdx: 'mdx',
-  md: 'markdown',
-  lock: 'lock',
-  env: 'settings',
-  zip: 'zip',
   tgz: 'zip',
   gz: 'zip',
   rar: 'zip',
@@ -241,7 +246,6 @@ const extensionIconMap: Record<string, string> = {
   jpg: 'image',
   jpeg: 'image',
   gif: 'image',
-  svg: 'svg',
   webp: 'image',
   avif: 'image',
   bmp: 'image',
@@ -255,7 +259,6 @@ const extensionIconMap: Record<string, string> = {
   avi: 'video',
   mkv: 'video',
   webm: 'video',
-  pdf: 'pdf',
   doc: 'word',
   docx: 'word',
   ppt: 'powerpoint',
@@ -265,10 +268,6 @@ const extensionIconMap: Record<string, string> = {
 const fallbackIconName = 'document';
 
 const selectVariantIconName = (iconName: string, variant: ThemeVariant): string => {
-  if (!iconName) {
-    return variant === 'light' ? `${fallbackIconName}_light` : fallbackIconName;
-  }
-
   if (variant === 'light') {
     const lightName = iconName.endsWith('_light') ? iconName : `${iconName}_light`;
     return FILE_TYPE_ICON_IDS.has(lightName) ? lightName : iconName;

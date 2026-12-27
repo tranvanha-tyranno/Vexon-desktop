@@ -80,4 +80,14 @@ export const connectionHeartbeatI18n = {
     "mobile.instances.heartbeat.latencyAria": "Thời gian phản hồi {ms} ms",
     "mobile.instances.heartbeat.noAnswer": "Không phản hồi",
   },
+  it: {
+    'mobile.instances.heartbeat.latency': '{ms} ms',
+    'mobile.instances.heartbeat.latencyAria': 'Tempo di risposta {ms} ms',
+    'mobile.instances.heartbeat.noAnswer': 'Nessuna risposta',
+  },
+  gl: {
+    "mobile.instances.heartbeat.latency": "{ms} ms",
+    "mobile.instances.heartbeat.latencyAria": "Tempo de resposta {ms} ms",
+    "mobile.instances.heartbeat.noAnswer": "Sen resposta",
+  },
 } as const;

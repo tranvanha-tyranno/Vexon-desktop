@@ -733,9 +733,10 @@ describe('GitLab resource service', () => {
 
   it('supports squash merge and rejects a non-atomic rebase merge', async () => {
     const { service, client } = setup();
-    await expect(service.mergeChangeRequest({ directory: '/repo', number: 5, method: 'squash' })).resolves.toEqual({ merged: true, message: undefined });
-    expect(client.MergeRequests.merge).toHaveBeenCalledWith('1', 5, { squash: true });
-    await expect(service.mergeChangeRequest({ directory: '/repo', number: 5, method: 'rebase' })).rejects.toThrow('atomic merge method');
+    const payload = { providerTarget: { projectId: '2', number: 5 }, targetProject: { id: '2', owner: 'team', name: 'repo' } };
+    await expect(service.mergeChangeRequest({ ...payload, method: 'squash' })).resolves.toEqual({ merged: true, message: undefined });
+    expect(client.MergeRequests.merge).toHaveBeenCalledWith('2', 5, { squash: true });
+    await expect(service.mergeChangeRequest({ ...payload, method: 'rebase' })).rejects.toThrow('atomic merge method');
   });
 
   it('resolves canonical create mutations only through the primary project and declared parent', async () => {
@@ -1034,7 +1035,7 @@ describe('GitLab comments and reviews', () => {
     const diff = { old_path: 'a.ts', new_path: 'a.ts', diff: '@@ -10,3 +10,4 @@\n ctx\n-old\n+new\n+more\n ctx2\n' };
     const drafts = (overrides = {}) => ({
       all: vi.fn(async () => []), publishBulk: vi.fn(async () => ({})), remove: vi.fn(async () => ({})),
-      create: vi.fn(async () => ({ id: 3 })), edit: vi.fn(async () => ({ id: 3 })), ...overrides,
+      create: vi.fn(async () => ({ id: 3 })), ...overrides,
     });
     const service = (notes) => setup({
       MergeRequestDraftNotes: notes,
@@ -1042,6 +1043,13 @@ describe('GitLab comments and reviews', () => {
       MergeRequestApprovals: { approve: vi.fn(async () => ({})) },
     }).service;
     const providerTarget = { projectId: '2', number: 5 };
+
+    it('edits a draft with the PUT GitLab takes', async () => {
+      const put = vi.fn(async () => ({ body: { id: 3 } }));
+      const { service: editing } = setup({ MergeRequests: { ...setup().client.MergeRequests, requester: { put } } });
+      await editing.updateReviewComment({ providerTarget, commentId: '3', body: 'Reworded' });
+      expect(put).toHaveBeenCalledWith('projects/2/merge_requests/5/draft_notes/3', { body: { note: 'Reworded' } });
+    });
 
     it('names an unchanged line by both sides and a range by its ends', async () => {
       const notes = drafts();
@@ -1541,7 +1549,7 @@ describe('GitLab live summaries', () => {
       1: { ...openMR, iid: 1, has_conflicts: true, detailed_merge_status: 'conflict', head_pipeline: { status: 'success' } },
       2: { ...openMR, iid: 2, detailed_merge_status: 'not_approved', head_pipeline: { status: 'failed' } },
       3: { ...openMR, iid: 3, detailed_merge_status: 'mergeable', head_pipeline: { status: 'running' }, draft: true },
-      4: { ...openMR, iid: 4, state: 'merged', detailed_merge_status: 'not_open', head_pipeline: { status: 'success' } },
+      4: { ...openMR, iid: 4, state: 'merged', detailed_merge_status: 'not_open', head_pipeline: { status: 'success' }, source_project_id: 2 },
     };
     const { service, client } = setup({
       MergeRequests: {
@@ -1563,9 +1571,27 @@ describe('GitLab live summaries', () => {
       [3, 'open', true, true, 'clean', 'pending'],
       [4, 'merged', false, null, null, null],
     ]);
+    expect(summaries[3]).toMatchObject({ head: openMR.source_branch, headRepository: 'group/sub/app' });
+    expect(summaries[0]).not.toHaveProperty('headRepository');
     expect(issueSummaries.map((s) => [s.number, s.state])).toEqual([[7, 'open'], [8, 'completed']]);
     expect(client.MergeRequests.show).toHaveBeenCalledWith('group/sub/app', 1);
     expect(client.Issues.show).toHaveBeenCalledWith(7, { projectId: 'group/sub/app' });
+  });
+
+  it('names the source project of a merged fork merge request, and reads it only after the merge', async () => {
+    const fork = { ...openMR, source_project_id: 9, target_project_id: 2 };
+    const byNumber = { 1: { ...fork, iid: 1, state: 'merged' }, 2: { ...fork, iid: 2 } };
+    const showProject = vi.fn(async (id) => ({ id, path_with_namespace: 'me/app' }));
+    const { service } = setup({
+      MergeRequests: { ...setup().client.MergeRequests, show: vi.fn(async (_path, number) => byNumber[number]) },
+      Projects: { ...setup().client.Projects, show: showProject },
+    });
+
+    const { summaries } = await service.liveSummaries({ refs: [1, 2].map((number) => ({ owner: 'group/sub', repo: 'app', number })) });
+
+    expect(summaries[0]).toMatchObject({ state: 'merged', head: openMR.source_branch, headRepository: 'me/app' });
+    expect(summaries[1]).not.toHaveProperty('headRepository');
+    expect(showProject).toHaveBeenCalledExactlyOnceWith(9);
   });
 
   it('details add the failed jobs and the newest notes people wrote, read only when asked', async () => {

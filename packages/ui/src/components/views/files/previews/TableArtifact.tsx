@@ -4,6 +4,7 @@ import { shownRowsOf } from '@/lib/measure-shown-row';
 
 import { UiBlock } from '@/components/chat/uiBlocks/UiBlock';
 import { QuoteCommentMenu } from '@/components/comments/QuoteCommentMenu';
+import { useLockedQuoteComment } from '@/components/comments/useLockedQuoteComment';
 import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip, PRESSED_CLASS } from '@/components/ui/action-toolbar';
 import { Button } from '@/components/ui/button';
@@ -25,9 +26,11 @@ import { loadColumnWidths, saveColumnWidths, type ColumnWidths } from '@/lib/col
 import { isRightToLeft, useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
+import { ColumnValueItems } from './ColumnValueItems';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactSize } from './artifactMeta';
-import { parseDelimitedText, setDelimitedField, shiftDelimitedColumn, shiftDelimitedRow, type TableDelimiter } from './delimitedText';
+import { parseDelimitedText, setDelimitedFields, type TableDelimiter } from './delimitedText';
+import { reversalOf, shiftColumnChange, shiftRowChange, stepHistory, type TableEdit, type TableHistoryEntry } from './tableHistory';
 import { columnName } from '@/sync/document-attachments';
 import { markSeen, traceTableRows } from './cellTraces';
 import { chartProgram } from './tableChart';
@@ -38,7 +41,6 @@ const MIN_COLUMN_CHARS = 4;
 const MAX_COLUMN_CHARS = 64;
 const MAX_UNDO = 100;
 const MAX_PASTE_COLUMN = 256;
-const MAX_FILTER_VALUES = 500;
 const COLUMN_WINDOW_MIN = 32;
 const COLUMN_OVERSCAN = 4;
 const COMMENT_DELAY_MS = 220;
@@ -54,28 +56,6 @@ const measureColumnChars = (header: string[], rows: string[][], columnCount: num
     }
   }
   return widths.map((width) => Math.min(MAX_COLUMN_CHARS, Math.max(MIN_COLUMN_CHARS, width)));
-};
-
-const ColumnValueItems: React.FC<{
-  rows: string[][];
-  pinnedRows: number;
-  column: number;
-  hidden: ReadonlySet<string> | undefined;
-  onToggle: (value: string) => void;
-}> = ({ rows, pinnedRows, column, hidden, onToggle }) => {
-  const { t } = useI18n();
-  const values = React.useMemo(() => {
-    const unique = new Set<string>();
-    for (let index = pinnedRows; index < rows.length; index += 1) unique.add(rows[index]?.[column] ?? '');
-    const collator = new Intl.Collator(undefined, { numeric: true });
-    return Array.from(unique).sort(collator.compare).slice(0, MAX_FILTER_VALUES);
-  }, [rows, pinnedRows, column]);
-  return values.map((value) => (
-    <ContextMenuItem key={value} closeOnClick={false} onClick={() => onToggle(value)}>
-      <Icon name="check" className={cn('me-2 size-4', hidden?.has(value) && 'invisible')} />
-      <span className="truncate">{value || t('filesView.artifact.table.emptyValue')}</span>
-    </ContextMenuItem>
-  ));
 };
 
 type CellText = { row: number; column: number; input: string };
@@ -106,7 +86,7 @@ const CellText: React.FC<{ text: string; href?: string }> = ({ text, href }) => 
     <a
       key={index}
       href={part.href}
-      className="text-[var(--primary-base)] underline underline-offset-2"
+      className="text-[var(--primary-text)] underline underline-offset-2"
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -139,7 +119,7 @@ const CellEditor: React.FC<{
       aria-label={label}
       dir="auto"
       value={value}
-      className="block w-full resize-none overflow-hidden bg-transparent font-mono text-foreground outline-none"
+      className="block w-full resize-none overflow-hidden bg-transparent font-mono text-foreground caret-[var(--primary-base)] outline-none"
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
@@ -257,15 +237,7 @@ export const TableGrid: React.FC<{
   const [active, setActive] = React.useState<CellPosition | null>(null);
   const [rangeEnd, setRangeEnd] = React.useState<CellPosition | null>(null);
   const [editor, setEditor] = React.useState<Editor | null>(null);
-  const [commentAnchor, setCommentAnchor] = React.useState<{ x: number; y: number } | null>(null);
-  const commenting = React.useRef(false);
-  const openComment = React.useCallback(() => {
-    commenting.current = true;
-  }, []);
-  const closeComment = React.useCallback(() => {
-    commenting.current = false;
-    setCommentAnchor(null);
-  }, []);
+  const { anchor: commentAnchor, setAnchor: setCommentAnchor, locked: lockedComment, commenting, open: openComment, close: closeComment, onDirtyChange: setCommentDirty } = useLockedQuoteComment();
   const [pressing, setPressing] = React.useState(false);
   const viewIndexOf = React.useMemo(() => new Map(viewRows.map((row, index) => [row, index])), [viewRows]);
   const range = React.useMemo(() => {
@@ -315,7 +287,7 @@ export const TableGrid: React.FC<{
     setActive(null);
     setRangeEnd(null);
     setCommentAnchor(null);
-  }, [query, valueFilters]);
+  }, [query, setCommentAnchor, valueFilters]);
 
   const restructure = (change: () => void) => {
     setSort(null);
@@ -468,7 +440,7 @@ export const TableGrid: React.FC<{
     const top = Math.max(frame.top + COMMENT_TOP_INSET, Math.min(...cells.map((cell) => cell.top)));
     const x = Math.min(window.innerWidth - COMMENT_EDGE_INSET, Math.max(COMMENT_EDGE_INSET, (left + right) / 2));
     setCommentAnchor({ x, y: top - 6 });
-  }, []);
+  }, [commenting, setCommentAnchor]);
   const canComment = Boolean(commentTarget);
   const isEditing = editor !== null;
   React.useEffect(() => {
@@ -487,7 +459,7 @@ export const TableGrid: React.FC<{
       window.clearTimeout(timer);
       document.removeEventListener('pointerdown', cancelOutside);
     };
-  }, [rangeName, canComment, pressing, isEditing, placeComment]);
+  }, [rangeName, canComment, pressing, isEditing, placeComment, setCommentAnchor]);
   const commentShown = commentAnchor !== null;
   React.useEffect(() => {
     if (!pressing) return;
@@ -500,12 +472,12 @@ export const TableGrid: React.FC<{
     };
   }, [pressing]);
   React.useEffect(() => {
-    if (!commentShown) commenting.current = false;
+    if (!commentShown && !lockedComment) commenting.current = false;
     const scroller = scrollRef.current;
     if (!commentShown || !scroller) return;
     scroller.addEventListener('scroll', placeComment, { passive: true });
     return () => scroller.removeEventListener('scroll', placeComment);
-  }, [commentShown, placeComment]);
+  }, [commentShown, commenting, lockedComment, placeComment]);
   const headingRow = pinnedRows > 0 ? rows[0] : header;
   const commentQuote = () => {
     if (!range) return '';
@@ -513,6 +485,7 @@ export const TableGrid: React.FC<{
     const heading = range.top === 0 && pinnedRows > 0 ? null : headingRow?.slice(range.left, range.right + 1);
     return `${place}:\n${toTsv(heading && heading.some(Boolean) ? [heading, ...rangeRows] : rangeRows)}`;
   };
+  const activeComment = lockedComment ?? (commentAnchor ? { key: rangeName, quote: commentQuote(), anchor: commentAnchor } : null);
 
   const onEditorKey = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation();
@@ -665,7 +638,7 @@ export const TableGrid: React.FC<{
     ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1].end
     : 0;
   const selectedPlace = !isMultiCell && active && active.row >= 0 && describeCell ? describeCell(active.row, active.column) : rangeName;
-  const activeClass = 'shadow-[inset_0_0_0_1px_var(--primary-base)]';
+  const activeClass = 'shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_60%,transparent)]';
   const cellLabel = (position: CellPosition) => `${header[position.column] ?? ''}${position.row < 0 ? '' : ` ${rowLabels?.[position.row] ?? position.row + 2}`}`;
 
   return (
@@ -742,20 +715,24 @@ export const TableGrid: React.FC<{
           <UiBlock source={selectionChart} complete />
         </div>
       ) : null}
-      {commentAnchor && commentTarget ? (
+      {activeComment && commentTarget ? (
         <QuoteCommentMenu
-          key={rangeName}
-          anchor={commentAnchor}
-          quote={commentQuote()}
+          key={activeComment.key}
+          anchor={activeComment.anchor}
+          quote={activeComment.quote}
           fileLabel={commentTarget.fileLabel}
           onOpen={openComment}
           onClose={closeComment}
+          onDirtyChange={(dirty) => setCommentDirty(dirty, () => (commentAnchor ? { key: rangeName, quote: commentQuote(), anchor: commentAnchor } : null))}
         />
       ) : null}
       {columnCount === 0 ? (
         <div className="p-3 typography-ui text-muted-foreground">{t('filesView.artifact.table.empty')}</div>
       ) : (
-        <div ref={gridRef} tabIndex={0} role="grid" onMouseDownCapture={(event) => { if (event.button === 0) setPressing(true); }} aria-rowcount={rows.length} className="flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onGridKey} onPaste={pasteAt}>
+        <div ref={gridRef} tabIndex={0} role="grid" onMouseDownCapture={(event) => { if (event.button === 0) setPressing(true); }} aria-rowcount={rows.length} className={cn(
+          'relative flex min-h-0 flex-1 flex-col outline-none',
+          !active && 'after:pointer-events-none after:absolute after:inset-0 after:z-30 focus-visible:after:outline-[1.5px] focus-visible:after:-outline-offset-[1.5px] focus-visible:after:outline-foreground/60',
+        )} onKeyDown={onGridKey} onPaste={pasteAt}>
           <ScrollableOverlay ref={scrollRef} outerClassName="min-h-0 flex-1">
             <table
               className="min-w-full table-fixed select-none border-separate border-spacing-0 font-mono typography-meta"
@@ -807,7 +784,7 @@ export const TableGrid: React.FC<{
                           <button
                             type="button"
                             aria-label={t('filesView.artifact.table.sortBy', { column: name || String(column + 1) })}
-                            className="flex w-full min-w-0 items-center gap-1 px-2 py-1 text-start"
+                            className="flex w-full min-w-0 items-center gap-1 px-2 py-1 text-start oc-control-focus outline-none"
                             onClick={(event) => {
                               if (event.detail > 1) return;
                               if (event.shiftKey) selectColumn(column);
@@ -840,7 +817,7 @@ export const TableGrid: React.FC<{
                         <ContextMenuContent className="w-56">
                           <ContextMenuSub>
                             <ContextMenuSubTrigger>{t('filesView.artifact.table.filterValues')}</ContextMenuSubTrigger>
-                            <ContextMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+                            <ContextMenuSubContent className="max-h-[min(20rem,var(--available-height))] w-56 overflow-y-auto">
                               <ColumnValueItems
                                 rows={rows}
                                 pinnedRows={pinnedRows}
@@ -890,8 +867,8 @@ export const TableArtifact: React.FC<{
   onContentChange?: (content: string) => void;
 }> = ({ path, content, delimiter, sizeBytes, onContentChange }) => {
   const table = React.useMemo(() => parseDelimitedText(content, delimiter), [content, delimiter]);
-  const undoStack = React.useRef<string[]>([]);
-  const redoStack = React.useRef<string[]>([]);
+  const undoStack = React.useRef<TableHistoryEntry[]>([]);
+  const redoStack = React.useRef<TableHistoryEntry[]>([]);
   const ownChange = React.useRef(false);
   const [changedCells, setChangedCells] = React.useState<ReadonlySet<string>>(() => new Set());
   React.useEffect(() => {
@@ -918,38 +895,34 @@ export const TableArtifact: React.FC<{
     return table.truncated ? padded : [...padded, Array.from({ length: table.columnCount + 1 }, () => '')];
   }, [table, onContentChange]);
   const header = React.useMemo(() => (onContentChange ? [...table.header, ...Array.from({ length: table.columnCount + 1 - table.header.length }, () => '')] : table.header), [table, onContentChange]);
-  const restructure = (next: string) => {
-    undoStack.current.push(latest.current);
+  const pushStep = ({ change: edit, text }: TableEdit) => {
+    undoStack.current.push(reversalOf(edit, latest.current, text));
+    if (undoStack.current.length > MAX_UNDO) undoStack.current.shift();
     redoStack.current = [];
-    change(next);
+    change(text);
+  };
+  const travel = (from: React.RefObject<TableHistoryEntry[]>, to: React.RefObject<TableHistoryEntry[]>) => {
+    const step = stepHistory(from.current, latest.current, delimiter);
+    if (!step) return;
+    to.current.push(step.reversal);
+    change(step.text);
   };
   const rowLabels = React.useMemo(() => rows.map((_, index) => index + 2), [rows]);
+  const inputOf = (row: number, column: number) => (row < 0 ? header[column] : rows[row]?.[column]) ?? '';
   const editing: TableEditing | undefined = onContentChange ? {
-    canEdit: () => true,
-    inputOf: (row, column) => (row < 0 ? header[column] : rows[row]?.[column]) ?? '',
+    canEdit: (row) => row < rows.length || !table.truncated,
+    inputOf,
     commit: (cells) => {
-      undoStack.current.push(latest.current);
-      if (undoStack.current.length > MAX_UNDO) undoStack.current.shift();
-      redoStack.current = [];
-      change(cells.reduce((text, cell) => setDelimitedField(text, delimiter, cell.row + 1, cell.column, cell.input), latest.current));
+      const edits = cells.map((cell) => ({ record: cell.row + 1, column: cell.column, expected: inputOf(cell.row, cell.column), value: cell.input }));
+      pushStep({ change: { kind: 'cells', cells: edits }, text: setDelimitedFields(latest.current, delimiter, edits) });
     },
-    undo: () => {
-      const previous = undoStack.current.pop();
-      if (previous === undefined) return;
-      redoStack.current.push(latest.current);
-      change(previous);
-    },
-    redo: () => {
-      const next = redoStack.current.pop();
-      if (next === undefined) return;
-      undoStack.current.push(latest.current);
-      change(next);
-    },
+    undo: () => travel(undoStack, redoStack),
+    redo: () => travel(redoStack, undoStack),
     structure: {
-      insertRow: (row) => restructure(shiftDelimitedRow(latest.current, delimiter, row + 1, 1)),
-      deleteRow: (row) => restructure(shiftDelimitedRow(latest.current, delimiter, row + 1, -1)),
-      insertColumn: (column) => restructure(shiftDelimitedColumn(latest.current, delimiter, column, 1)),
-      deleteColumn: (column) => restructure(shiftDelimitedColumn(latest.current, delimiter, column, -1)),
+      insertRow: (row) => pushStep(shiftRowChange(latest.current, delimiter, row + 1, 1)),
+      deleteRow: (row) => pushStep(shiftRowChange(latest.current, delimiter, row + 1, -1)),
+      insertColumn: (column) => pushStep(shiftColumnChange(latest.current, delimiter, column, 1)),
+      deleteColumn: (column) => pushStep(shiftColumnChange(latest.current, delimiter, column, -1)),
     },
   } : undefined;
   return (

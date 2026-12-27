@@ -11,11 +11,12 @@ import { StatusImage } from '@/components/ui/status-image';
 import { useI18n } from '@/lib/i18n';
 import { type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import type { DiffData } from './types';
+import type { PierreDiffViewerProps } from '../pierreDiff/types';
 
 const BinaryDiffPlaceholder = React.memo(() => {
     const { t } = useI18n();
     return (
-        <div className="rounded-lg border border-edge bg-background px-3 py-2">
+        <div className="rounded-xl oc-tile px-3 py-2">
             <div className="typography-meta text-muted-foreground">{t('diffView.binary.unavailable')}</div>
         </div>
     );
@@ -82,11 +83,14 @@ const InlineImageDiffViewer = React.memo<InlineImageDiffViewerProps>(({
 interface InlineDiffViewerProps {
   filePath: string;
   diff: DiffData;
+  commentLabel?: string;
   commentOrigin?: DiffCommentOrigin;
+  keptComment?: PierreDiffViewerProps['keptComment'];
   staged: boolean;
   renderSideBySide: boolean;
   wrapLines: boolean;
   hideWhitespace: boolean;
+  suspended?: boolean;
   hunkActions?: DiffHunkActions;
   onExpandContextRequest?: (request: ContextExpansionRequest) => void;
   pendingContextExpansion?: ContextExpansionRequest | null;
@@ -99,11 +103,14 @@ interface InlineDiffViewerProps {
 export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<InlineDiffViewerProps>(({
   filePath,
   diff,
+  commentLabel,
   commentOrigin,
+  keptComment,
   staged,
   renderSideBySide,
   wrapLines,
   hideWhitespace,
+  suspended,
   hunkActions,
   onExpandContextRequest,
   pendingContextExpansion,
@@ -136,17 +143,20 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
             filePath={filePath}
             diff={{ ...diff, original: text.original, modified: text.modified }}
             commentOrigin={commentOrigin}
+            keptComment={keptComment}
             staged={staged}
             renderSideBySide={renderSideBySide}
             wrapLines={wrapLines}
             hideWhitespace={hideWhitespace}
+            suspended={suspended}
+            onUnsavedCommentChange={onUnsavedCommentChange}
           />
         )}
       />
     );
   }
 
-  if (isImageFile(filePath)) {
+  if (isImageFile(filePath) && !diff.fileDiff) {
     return (
             <InlineImageDiffViewer
                 filePath={filePath}
@@ -165,11 +175,14 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
         fileDiff={diff.fileDiff}
         language={language}
         fileName={filePath}
+        commentLabel={commentLabel}
         commentOrigin={commentOrigin}
+        keptComment={keptComment}
         renderSideBySide={renderSideBySide}
         wrapLines={wrapLines}
         hideWhitespace={hideWhitespace}
         layout="inline"
+        suspended={suspended}
         hunkActions={hunkActions}
         onExpandContextRequest={onExpandContextRequest}
         pendingContextExpansion={pendingContextExpansion}

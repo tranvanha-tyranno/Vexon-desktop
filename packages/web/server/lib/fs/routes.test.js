@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { Readable, Writable } from 'node:stream';
 import path from 'path';
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import * as nativeFs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
@@ -265,7 +265,7 @@ const registerClone = ({ fsPromises = {}, cloneRepository = vi.fn(), spawn = vi.
   return { handler: getRoute('POST', '/api/fs/clone'), cloneRepository, spawn };
 };
 
-const registerReveal = ({ fsPromises, spawn, platform = 'linux' }) => {
+const registerReveal = ({ fsPromises, spawn, platform = 'linux', method = 'POST' }) => {
   const { app, getRoute } = createRouteRegistry();
   registerFsRoutes(app, {
     os: { homedir: () => '/home/user' },
@@ -283,7 +283,7 @@ const registerReveal = ({ fsPromises, spawn, platform = 'linux' }) => {
     resolveGitBinaryForSpawn: () => 'git',
     openchamberUserConfigRoot: '/home/user/.config',
   });
-  return getRoute('POST', '/api/fs/reveal');
+  return getRoute(method, '/api/fs/reveal');
 };
 
 // A successful exec response is sent as its already-encoded JSON body; parse it
@@ -346,14 +346,15 @@ const createStreamingResponse = () => {
   });
   Object.assign(res, {
     status(code) { statusCode = code; return res; },
-    json(payload) { chunks.push(Buffer.from(JSON.stringify(payload))); return res; },
+    json(payload) { return res.end(JSON.stringify(payload)); },
     type() { return res; },
-    send(payload) { chunks.push(Buffer.from(payload)); return res; },
+    send(payload) { return res.end(payload); },
     setHeader(name, value) { headers.set(name.toLowerCase(), value); return res; },
     getHeader(name) { return headers.get(name.toLowerCase()); },
   });
   return {
     res,
+    getHeader: res.getHeader,
     finished: new Promise((resolve) => res.on('finish', resolve)),
     get statusCode() { return statusCode; },
     get body() { return Buffer.concat(chunks).toString('utf8'); },
@@ -389,6 +390,39 @@ const callReveal = async (handler, body) => {
   await handler({ body }, res);
   return res;
 };
+
+describe('revert restore filesystem route', () => {
+  it('finds a local collision and refuses to inspect an external OpenCode on the local filesystem', async () => {
+    const directory = await nativeFs.realpath(await mkdtemp(path.join(tmpdir(), 'oc-revert-check-')));
+    try {
+      await mkdir(path.join(directory, '.git'));
+      await mkdir(path.join(directory, 'exports'));
+      await writeFile(path.join(directory, 'exports/report.csv'), 'keep');
+      let sharedFilesystem = true;
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => directory }, path, fsPromises: nativeFs, spawn: vi.fn(),
+        crypto: { randomUUID: () => 'test' }, normalizeDirectoryPath: (value) => value,
+        resolveProjectDirectory: async () => ({ directory }),
+        openCodeSharesFilesystem: () => sharedFilesystem,
+        buildAugmentedPath: () => '/usr/bin', resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: path.join(directory, '.config'),
+      });
+      const route = getRoute('POST', '/api/fs/reverted-folders/check-restore');
+      const request = { body: { files: ['exports'] } };
+      const local = createMockResponse();
+      await route(request, local);
+      expect(local.body).toEqual({ collision: 'exports', paths: [] });
+
+      sharedFilesystem = false;
+      const remote = createMockResponse();
+      await route(request, remote);
+      expect(remote.statusCode).toBe(501);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('fs clone', () => {
   it('rejects legacy clients without explicit confirmation before filesystem or Git work', async () => {
@@ -544,25 +578,66 @@ describe('fs clone', () => {
 
 describe('fs write', () => {
   it('does not rewrite a file when content is unchanged', async () => {
+    for (const onDisk of ['same', '\uFEFFsame']) {
+      const fsPromises = {
+        readFile: vi.fn(async () => Buffer.from(onDisk)),
+        mkdir: vi.fn(async () => undefined),
+        open: vi.fn(),
+        writeFile: vi.fn(async () => undefined),
+      };
+      const handler = registerWrite(fsPromises);
+
+      const res = await callWrite(handler, { path: '/repo/file.txt', content: 'same' });
+
+      expect(fsPromises.open).not.toHaveBeenCalled();
+      expect(fsPromises.writeFile).not.toHaveBeenCalled();
+      expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
+    }
+  });
+
+  // An unchanged save returns before the encoding check, so a save that differs from
+  // the file only by the byte order mark the browser dropped is never refused.
+  const utf8WithMark = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Café 5€\n')]);
+  const unknownWithMark = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('\xcf\xf0\xe8\xe2\xb3\xf2 \xf1\xe2\xb3\xf2\n', 'latin1')]);
+  it.each([
+    ['a UTF-8 file with a byte order mark read as windows-1252', utf8WithMark, 'windows-1252'],
+    ['a file of unknown encoding that starts with a byte order mark', unknownWithMark, undefined],
+  ])('answers an unchanged save without the mark of %s and writes nothing', async (_name, bytes, encoding) => {
     const fsPromises = {
-      readFile: vi.fn(async () => 'same'),
+      readFile: vi.fn(async () => bytes),
       mkdir: vi.fn(async () => undefined),
+      open: vi.fn(),
       writeFile: vi.fn(async () => undefined),
     };
     const handler = registerWrite(fsPromises);
 
-    const res = await callWrite(handler, { path: '/repo/file.txt', content: 'same' });
+    const content = bytes.toString('utf8').slice(1);
+    const res = await callWrite(handler, { path: '/repo/file.txt', content, encoding });
 
+    expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
+    expect(fsPromises.open).not.toHaveBeenCalled();
     expect(fsPromises.writeFile).not.toHaveBeenCalled();
   });
 
   describe('on a real disk', () => {
     let repo;
     let route;
-    const write = async (filePath, content) => {
+    let createRoute;
+    let readRoute;
+    const read = async (filePath) => {
       const res = createMockResponse();
-      await route({ body: { path: filePath, content } }, res);
+      await readRoute({ query: { path: filePath } }, res);
+      return res;
+    };
+    const write = async (filePath, content, encoding) => {
+      const res = createMockResponse();
+      await route({ body: { path: filePath, content, encoding } }, res);
+      return res;
+    };
+    const create = async (filePath) => {
+      const res = createMockResponse();
+      await createRoute({ body: { path: filePath } }, res);
       return res;
     };
     beforeEach(async () => {
@@ -581,6 +656,8 @@ describe('fs write', () => {
         openchamberUserConfigRoot: path.join(repo, '.config'),
       });
       route = getRoute('POST', '/api/fs/write');
+      createRoute = getRoute('POST', '/api/fs/create');
+      readRoute = getRoute('GET', '/api/fs/read');
     });
     afterEach(async () => {
       await rm(repo, { recursive: true, force: true });
@@ -619,12 +696,164 @@ describe('fs write', () => {
       await nativeFs.chmod(file, 0o644);
     });
 
+    // A file from an older Windows tool keeps its single-byte encoding: an edit
+    // to one line leaves every other byte of the file as it was (#7936).
+    it.each([
+      ['Windows-1252', Buffer.from('Price list\r\nCaf\xe9 au lait 3,50 \x80\r\nCr\xe8me br\xfbl\xe9e 4,00 \x80\r\nUpdated: 2026\r\n', 'latin1'), 'Price list\r\nCafé au lait 3,50 €\r\nCrème brûlée 4,00 €\r\nUpdated: 2026\r\n'],
+      ['ISO-8859-1', Buffer.from('Z\xfcrich \xa9 Ma\xf1ana\nl\xednea dos\n', 'latin1'), 'Zürich © Mañana\nlínea dos\n'],
+    ])('reads a %s file as its text and saves an edit in the same encoding', async (_name, bytes, text) => {
+      const file = path.join(repo, 'legacy.txt');
+      await nativeFs.writeFile(file, bytes);
+
+      const opened = await read(file);
+      expect(opened.body).toBe(text);
+      expect(opened.getHeader('x-file-encoding')).toBe('windows-1252');
+
+      const edited = text.replace(/\n$/, '-12\n');
+      expect(await write(file, edited)).toMatchObject({ body: { success: true } });
+      expect(await nativeFs.readFile(file)).toEqual(Buffer.concat([bytes.subarray(0, -1), Buffer.from('-12\n')]));
+    });
+
+    it('refuses a character the file\'s encoding cannot store and leaves the file as it was', async () => {
+      const file = path.join(repo, 'prices.txt');
+      const bytes = Buffer.from('Caf\xe9 3,50 \x80\n', 'latin1');
+      await nativeFs.writeFile(file, bytes);
+
+      const res = await write(file, 'Café 3,50 € 😀\n');
+
+      expect(res.statusCode).toBe(422);
+      expect(res.body).toMatchObject({ reason: 'unencodable', encoding: 'windows-1252', character: '😀' });
+      expect(await nativeFs.readFile(file)).toEqual(bytes);
+    });
+
+    // Polish in Windows-1250 decodes as Windows-1252 symbols inside words (za¿ó³æ):
+    // shown that way it cannot be edited correctly, so it opens read-only.
+    it.each([
+      ['Polish in Windows-1250', 'Lista zakup\xf3w\nza\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1\nmas\xb3o 5 z\xb3\n', 'unknown'],
+      ['Spanish and units in Windows-1252', '\xbfQu\xe9 tal? \xa3 5, 2 m\xb2\n', 'windows-1252'],
+    ])('reads %s as %s', async (_name, latin1, encoding) => {
+      const file = path.join(repo, 'legacy.txt');
+      await nativeFs.writeFile(file, Buffer.from(latin1, 'latin1'));
+
+      expect((await read(file)).getHeader('x-file-encoding')).toBe(encoding);
+    });
+
+    it('opens a file of unrecognized encoding but refuses to save over it', async () => {
+      const file = path.join(repo, 'cyrillic.txt');
+      const bytes = Buffer.from('\xcf\xf0\xe8\xe2\xb3\xf2 \xf1\xe2\xb3\xf2\n', 'latin1');
+      await nativeFs.writeFile(file, bytes);
+
+      expect((await read(file)).getHeader('x-file-encoding')).toBe('unknown');
+      const res = await write(file, 'replaced\n');
+
+      expect(res.statusCode).toBe(422);
+      expect(res.body).toMatchObject({ reason: 'unknown-encoding' });
+      expect(await nativeFs.readFile(file)).toEqual(bytes);
+    });
+
+    it('refuses a save in the encoding the file was read in when the file has another one now', async () => {
+      const file = path.join(repo, 'prices.txt');
+      const bytes = Buffer.from('Caf\xe9 3,50 \x80\n', 'latin1');
+      await nativeFs.writeFile(file, bytes);
+
+      const res = await write(file, 'CafÃ© 3,50 â‚¬ edited\n', 'utf-8');
+
+      expect(res.statusCode).toBe(409);
+      expect(res.body).toMatchObject({ reason: 'encoding-changed' });
+      expect(await nativeFs.readFile(file)).toEqual(bytes);
+    });
+
+    it('saves in the encoding the file was read in when the file on disk is plain ASCII', async () => {
+      const file = path.join(repo, 'prices.txt');
+      await nativeFs.writeFile(file, 'Cafe 3,50\n');
+
+      expect(await write(file, 'Café 3,50 €\n', 'windows-1252')).toMatchObject({ body: { success: true } });
+      expect(await nativeFs.readFile(file)).toEqual(Buffer.from('Caf\xe9 3,50 \x80\n', 'latin1'));
+    });
+
+    it('keeps reading and saving UTF-8 files as UTF-8, with their byte order mark', async () => {
+      const file = path.join(repo, 'notes.md');
+      await nativeFs.writeFile(file, '\uFEFFCafé 5€\n');
+
+      const opened = await read(file);
+      expect(opened.body).toBe('\uFEFFCafé 5€\n');
+      expect(opened.getHeader('x-file-encoding')).toBe('utf-8');
+
+      await write(file, '\uFEFFCafé 5€ 😀\n');
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('\uFEFFCafé 5€ 😀\n');
+
+      // The browser drops the mark when it decodes the read, so the Files editor saves the text without it.
+      await write(file, 'Café 5€ 😀 edited\n');
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('\uFEFFCafé 5€ 😀 edited\n');
+    });
+
+    it.each([
+      ['a UTF-8 file with a byte order mark read as windows-1252', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Café 5€\n')]), 'windows-1252', 409, 'encoding-changed'],
+      ['a file of unknown encoding that starts with a byte order mark', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('\xcf\xf0\xe8\xe2\xb3\xf2 \xf1\xe2\xb3\xf2\n', 'latin1')]), undefined, 422, 'unknown-encoding'],
+    ])('refuses an edited save without the mark of %s and leaves its bytes', async (_name, bytes, encoding, status, reason) => {
+      const file = path.join(repo, 'marked.txt');
+      await nativeFs.writeFile(file, bytes);
+
+      const res = await write(file, `${bytes.toString('utf8').slice(1)}edited\n`, encoding);
+
+      expect(res.statusCode).toBe(status);
+      expect(res.body).toMatchObject({ reason });
+      expect(await nativeFs.readFile(file)).toEqual(bytes);
+    });
+
     it('creates a missing file and its folders', async () => {
       const file = path.join(repo, 'docs', 'new.md');
       const res = await write(file, 'hello');
 
       expect(res.body).toEqual({ success: true, path: file });
       expect(await nativeFs.readFile(file, 'utf8')).toBe('hello');
+    });
+
+    // New File must never empty a file whose name is taken; only the editor's save writes over one.
+    it('creates a new file only under a free name, and a save still updates it', async () => {
+      const existing = path.join(repo, '.env');
+      await nativeFs.writeFile(existing, 'TOKEN=keep\n');
+      await nativeFs.mkdir(path.join(repo, 'lib'));
+      const fresh = path.join(repo, 'src', 'deep', 'new.ts');
+
+      for (const taken of [existing, path.join(repo, 'lib')]) {
+        const refused = await create(taken);
+        expect(refused.statusCode).toBe(409);
+        expect(refused.body).toEqual({ error: 'File already exists', reason: 'already-exists' });
+      }
+      expect(await nativeFs.readFile(existing, 'utf8')).toBe('TOKEN=keep\n');
+
+      expect((await create(fresh)).body).toEqual({ success: true, path: fresh });
+      expect(await nativeFs.readFile(fresh, 'utf8')).toBe('');
+
+      expect((await write(existing, 'TOKEN=new\n')).body).toEqual({ success: true, path: existing });
+      expect(await nativeFs.readFile(existing, 'utf8')).toBe('TOKEN=new\n');
+    });
+
+    it.skipIf(process.platform === 'win32')('treats a link at the new name as taken, whatever it points to', async () => {
+      const outside = await nativeFs.realpath(await mkdtemp(path.join(tmpdir(), 'oc-fs-outside-')));
+      try {
+        const outsideFile = path.join(outside, 'secret.txt');
+        await nativeFs.writeFile(outsideFile, 'keep');
+        const links = {
+          'out.txt': outsideFile,
+          'gone.txt': path.join(outside, 'missing.txt'),
+          'self.txt': path.join(repo, 'self.txt'),
+        };
+        for (const [name, target] of Object.entries(links)) {
+          await nativeFs.symlink(target, path.join(repo, name));
+        }
+
+        for (const [name, target] of Object.entries(links)) {
+          const refused = await create(path.join(repo, name));
+          expect(refused.statusCode).toBe(409);
+          expect(await nativeFs.readlink(path.join(repo, name))).toBe(target);
+        }
+        expect(await nativeFs.readdir(outside)).toEqual(['secret.txt']);
+        expect(await nativeFs.readFile(outsideFile, 'utf8')).toBe('keep');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
     });
 
     it.skipIf(process.platform === 'win32')('writes through an existing symlink and keeps the link', async () => {
@@ -725,7 +954,7 @@ describe('fs write', () => {
         if (targetPath === '/repo/link.txt') return '/outside/target.txt';
         return targetPath;
       }),
-      readFile: vi.fn(async () => 'old'),
+      readFile: vi.fn(async () => Buffer.from('old')),
       mkdir: vi.fn(async () => undefined),
       writeFile: vi.fn(async () => undefined),
       open: vi.fn(async () => { throw new Error('must not open'); }),
@@ -742,7 +971,7 @@ describe('fs write', () => {
 });
 
 describe('fs write, delete, rename and mkdir stay inside the workspace through a directory link', () => {
-  const registerReal = (workspace) => {
+  const registerReal = (workspace, normalizeDirectoryPath = (p) => p) => {
     const { app, getRoute } = createRouteRegistry();
     registerFsRoutes(app, {
       os: { homedir: () => workspace },
@@ -750,7 +979,7 @@ describe('fs write, delete, rename and mkdir stay inside the workspace through a
       fsPromises: nativeFs,
       spawn: vi.fn(),
       crypto: { randomUUID: () => 'job-0' },
-      normalizeDirectoryPath: (p) => p,
+      normalizeDirectoryPath,
       resolveProjectDirectory: async () => ({ directory: workspace }),
       buildAugmentedPath: () => '/usr/bin',
       resolveGitBinaryForSpawn: () => 'git',
@@ -776,6 +1005,36 @@ describe('fs write, delete, rename and mkdir stay inside the workspace through a
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
+  });
+
+  it('refuses to rename a file onto another hard link of it instead of reporting a move that did not happen', async () => {
+    const getRoute = registerReal(workspace);
+    const [from, to] = ['a.txt', 'b.txt'].map((name) => path.join(workspace, name));
+    await nativeFs.writeFile(from, 'x');
+    await nativeFs.link(from, to);
+    const response = createMockResponse();
+    await getRoute('POST', '/api/fs/rename')({ body: { oldPath: from, newPath: to } }, response);
+    expect(response.statusCode).toBe(409);
+    expect(await nativeFs.readdir(workspace)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']));
+  });
+
+  it('writes and deletes the file whose name ends in a space, not its neighbour', async () => {
+    const getRoute = registerReal(workspace, (value) => value.trim());
+    const plain = path.join(workspace, 'notes.md');
+    const spaced = `${plain} `;
+    await nativeFs.writeFile(plain, 'plain');
+    await nativeFs.writeFile(spaced, 'spaced');
+
+    const written = createMockResponse();
+    await getRoute('POST', '/api/fs/write')({ body: { path: spaced, content: 'edited' } }, written);
+    expect(written.statusCode).toBe(200);
+    expect([await nativeFs.readFile(plain, 'utf8'), await nativeFs.readFile(spaced, 'utf8')]).toEqual(['plain', 'edited']);
+
+    const deleted = createMockResponse();
+    await getRoute('POST', '/api/fs/delete')({ body: { path: spaced } }, deleted);
+    expect(deleted.statusCode).toBe(200);
+    expect(await nativeFs.readdir(workspace)).toContain('notes.md');
+    expect(await nativeFs.readdir(workspace)).not.toContain('notes.md ');
   });
 
   it('refuses a write whose parent leaves the workspace through a link', async () => {
@@ -1226,7 +1485,7 @@ describe('fs read', () => {
     for (const filePath of ['/repo/  report.md', '/repo/report.md  ']) {
       for (const allowOutsideWorkspace of [undefined, 'true']) {
         const { app, getRoute } = createRouteRegistry();
-        const readFile = vi.fn(async () => 'edge-space file');
+        const readFile = vi.fn(async () => Buffer.from('edge-space file'));
         const open = openBytes(Buffer.from('edge-space file'));
         registerFsRoutes(app, {
           os: { homedir: () => '/home/user' },
@@ -1244,7 +1503,7 @@ describe('fs read', () => {
         const res = createMockResponse();
         await getRoute('GET', '/api/fs/read')({ query: { path: filePath, allowOutsideWorkspace } }, res);
         expect(res.statusCode).toBe(200);
-        expect(readFile).toHaveBeenCalledWith(filePath, 'utf8');
+        expect(readFile).toHaveBeenCalledWith(filePath);
         const statRes = createMockResponse();
         await getRoute('GET', '/api/fs/stat')({ query: { path: filePath, allowOutsideWorkspace } }, statRes);
         expect(statRes.body.path).toBe(filePath);
@@ -1262,7 +1521,7 @@ describe('fs read', () => {
         return targetPath;
       }),
       stat: vi.fn(async () => ({ isFile: () => true, size: 6 })),
-      readFile: vi.fn(async () => 'shared'),
+      readFile: vi.fn(async () => Buffer.from('shared')),
     };
     const handler = registerRead(fsPromises);
 
@@ -1270,13 +1529,13 @@ describe('fs read', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toBe('shared');
-    expect(fsPromises.readFile).toHaveBeenCalledWith('/shared/target.txt', 'utf8');
+    expect(fsPromises.readFile).toHaveBeenCalledWith('/shared/target.txt');
   });
 
   it('reads outside workspace files without a grant', async () => {
     const fsPromises = {
       stat: vi.fn(async () => ({ isFile: () => true, size: 3 })),
-      readFile: vi.fn(async () => 'secret'),
+      readFile: vi.fn(async () => Buffer.from('secret')),
     };
     const handler = registerRead(fsPromises);
 
@@ -1284,18 +1543,17 @@ describe('fs read', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toBe('secret');
-    expect(fsPromises.readFile).toHaveBeenCalledWith('/etc/passwd', 'utf8');
+    expect(fsPromises.readFile).toHaveBeenCalledWith('/etc/passwd');
   });
 
   it('allows outside workspace reads with an exact-path grant', async () => {
     const fsPromises = {
       realpath: vi.fn(async (targetPath) => targetPath),
       stat: vi.fn(async () => ({ isFile: () => true, size: 6 })),
-      readFile: vi.fn(async () => 'secret'),
+      readFile: vi.fn(async () => Buffer.from('secret')),
     };
     const grant = await mintOutsideFileGrant('/outside/plan.txt', {
       fsPromises,
-      path: path.posix,
       crypto: { randomUUID: () => 'grant-read' },
     });
     const handler = registerRead(fsPromises);
@@ -1314,11 +1572,10 @@ describe('fs read', () => {
     const fsPromises = {
       realpath: vi.fn(async (targetPath) => targetPath),
       stat: vi.fn(async () => ({ isFile: () => true, size: 6 })),
-      readFile: vi.fn(async () => 'secret'),
+      readFile: vi.fn(async () => Buffer.from('secret')),
     };
     const grant = await mintOutsideFileGrant('/outside/a.txt', {
       fsPromises,
-      path: path.posix,
       crypto: { randomUUID: () => 'grant-mismatch' },
     });
     const handler = registerRead(fsPromises);
@@ -1331,7 +1588,7 @@ describe('fs read', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toBe('secret');
-    expect(fsPromises.readFile).toHaveBeenCalledWith('/outside/b.txt', 'utf8');
+    expect(fsPromises.readFile).toHaveBeenCalledWith('/outside/b.txt');
   });
 
   it('reads outside raw files without a grant and sets no-referrer', async () => {
@@ -1468,7 +1725,7 @@ describe('fs read', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fsPromises = {
       stat: vi.fn(async () => ({ isFile: () => true, size: 3 })),
-      readFile: vi.fn(async () => ''),
+      readFile: vi.fn(async () => Buffer.from('')),
     };
     const handler = registerRead(fsPromises);
 
@@ -1490,7 +1747,7 @@ describe('fs read', () => {
         return targetPath;
       }),
       stat: vi.fn(async () => ({ isFile: () => true, size: 5 })),
-      readFile: vi.fn(async () => 'hello'),
+      readFile: vi.fn(async () => Buffer.from('hello')),
     };
     const handler = registerRead(fsPromises);
 
@@ -1498,14 +1755,14 @@ describe('fs read', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toBe('hello');
-    expect(fsPromises.readFile).toHaveBeenCalledWith('/outside/shared/file.txt', 'utf8');
+    expect(fsPromises.readFile).toHaveBeenCalledWith('/outside/shared/file.txt');
   });
 
   it('rejects reads of canonical paths outside the workspace that no workspace symlink reaches', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fsPromises = {
       stat: vi.fn(async () => ({ isFile: () => true, size: 6 })),
-      readFile: vi.fn(async () => 'secret'),
+      readFile: vi.fn(async () => Buffer.from('secret')),
     };
     const handler = registerRead(fsPromises);
 
@@ -1528,7 +1785,7 @@ describe('fs read', () => {
         return targetPath;
       }),
       stat: vi.fn(async () => ({ isFile: () => true, size: 4 })),
-      readFile: vi.fn(async () => 'data'),
+      readFile: vi.fn(async () => Buffer.from('data')),
     };
     const handler = registerRead(fsPromises, async () => ({
       directory: '/real/proj',
@@ -1543,7 +1800,7 @@ describe('fs read', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toBe('data');
-    expect(fsPromises.readFile).toHaveBeenCalledWith('/real/proj/file.txt', 'utf8');
+    expect(fsPromises.readFile).toHaveBeenCalledWith('/real/proj/file.txt');
     warn.mockRestore();
   });
 
@@ -1555,7 +1812,7 @@ describe('fs read', () => {
         return targetPath;
       }),
       stat: vi.fn(async () => ({ isFile: () => true, size: 6 })),
-      readFile: vi.fn(async () => 'secret'),
+      readFile: vi.fn(async () => Buffer.from('secret')),
     };
     const handler = registerRead(fsPromises);
 
@@ -1568,6 +1825,29 @@ describe('fs read', () => {
   });
 });
 describe('fs reveal', () => {
+  it('advertises the Linux file manager only when the server has a display and a launcher', async () => {
+    const binDir = await mkdtemp(path.join(tmpdir(), 'openchamber-file-manager-'));
+    const handler = registerReveal({ platform: 'linux', method: 'GET' });
+    const capability = async () => {
+      const res = createMockResponse();
+      await handler({}, res);
+      return res.body;
+    };
+    try {
+      vi.stubEnv('PATH', binDir);
+      vi.stubEnv('DISPLAY', ':99');
+      expect(await capability()).toEqual({ fileManager: null });
+      await writeFile(path.join(binDir, 'xdg-open'), '#!/bin/sh\n', { mode: 0o755 });
+      expect(await capability()).toEqual({ fileManager: 'other' });
+      vi.stubEnv('DISPLAY', '');
+      vi.stubEnv('WAYLAND_DISPLAY', '');
+      expect(await capability()).toEqual({ fileManager: null });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(binDir, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ['linux', 'xdg-open', ['/repo']],
     ['darwin', 'open', ['-R', '/repo/file.txt']],
@@ -1643,6 +1923,28 @@ describe('fs reveal', () => {
     expect(program).toBe('powershell.exe');
     expect(args.join(' ')).not.toContain('calc');
     expect(Object.values(options.env)).toContain(target);
+  });
+
+  it('reports a Windows folder launch that exits with a failure', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const child = new EventEmitter();
+    const handler = registerReveal({
+      fsPromises: {
+        access: vi.fn(async () => undefined),
+        stat: vi.fn(async () => ({ isDirectory: () => true })),
+      },
+      spawn: vi.fn(() => {
+        queueMicrotask(() => child.emit('exit', 1));
+        return child;
+      }),
+      platform: 'win32',
+    });
+
+    const res = await callReveal(handler, { path: '/repo' });
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Explorer launch failed with code 1' });
+    error.mockRestore();
   });
 
   it('returns a controlled error when the launcher throws synchronously', async () => {
@@ -2360,6 +2662,24 @@ describe('fs raw byte ranges', () => {
   });
 });
 
+describe('fs raw document isolation', () => {
+  it.each(['html', 'htm', 'xhtml', 'svg', 'xml', 'js', 'mjs'])('sandboxes raw .%s documents', async (ext) => {
+    const handler = registerRaw({
+      stat: async () => ({ isFile: () => true, size: 7 }),
+      open: openBytes(Buffer.from('content')),
+    });
+    const { res, statusCode, body } = await callRaw(handler, { path: `/repo/file.${ext}` });
+    expect(statusCode).toBe(200);
+    expect(body).toBe('content');
+    expect(res.getHeader('content-security-policy')).toBe('sandbox');
+    expect(res.getHeader('x-content-type-options')).toBe('nosniff');
+    if (ext === 'svg') expect(res.getHeader('content-disposition')).toBeUndefined();
+    if (['html', 'htm', 'xhtml'].includes(ext)) {
+      expect(res.getHeader('content-disposition')).toMatch(/^attachment;/);
+    }
+  });
+});
+
 describe('fs raw download Content-Disposition', () => {
   it('uses RFC 5987 filename*= encoding for non-ASCII filenames on download', async () => {
     const fsPromises = {
@@ -2541,6 +2861,7 @@ describe('fs git-dirs', () => {
     expect(res.body).toEqual({
       path: '/workspace',
       repositories: [{ path: '/workspace/proj-a', name: 'proj-a' }],
+      complete: true,
     });
   });
 
@@ -2561,13 +2882,13 @@ describe('fs git-dirs', () => {
     ]);
   });
 
-  it('finds direct child repositories before an early subtree exhausts the visit cap', async () => {
+  it('finds direct child repositories before an early subtree exhausts the folder budget, and reports the walk incomplete', async () => {
     const tree = {
       '/workspace': [['a-artifacts', 'dir'], ['z-service', 'dir']],
       '/workspace/a-artifacts': [],
       '/workspace/z-service': [['.git', 'dir']],
     };
-    for (let index = 0; index < 120; index += 1) {
+    for (let index = 0; index < 3100; index += 1) {
       const name = `output-${index}`;
       tree['/workspace/a-artifacts'].push([name, 'dir']);
       tree[`/workspace/a-artifacts/${name}`] = [];
@@ -2578,7 +2899,24 @@ describe('fs git-dirs', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.repositories).toEqual([{ path: '/workspace/z-service', name: 'z-service' }]);
-    expect(readdir).toHaveBeenCalledTimes(100);
+    expect(res.body.complete).toBe(false);
+    expect(readdir).toHaveBeenCalledTimes(3000);
+  });
+
+  it('reports a walk that only the depth limit cut as complete', async () => {
+    const { handler, readdir } = registerGitDirs({
+      '/workspace': [['one', 'dir']],
+      '/workspace/one': [['two', 'dir']],
+      '/workspace/one/two': [['three', 'dir']],
+      '/workspace/one/two/three': [['.git', 'dir'], ['four', 'dir']],
+      '/workspace/one/two/three/four': [['.git', 'dir']],
+    });
+
+    const res = await callGitDirs(handler, { path: '/workspace' });
+
+    expect(res.body.repositories).toEqual([{ path: '/workspace/one/two/three', name: 'three' }]);
+    expect(res.body.complete).toBe(true);
+    expect(readdir).not.toHaveBeenCalledWith('/workspace/one/two/three/four', { withFileTypes: true });
   });
 
   it('returns shallower repositories before deeper ones in deterministic sibling order', async () => {
@@ -2611,18 +2949,53 @@ describe('fs git-dirs', () => {
     expect(res.body.repositories).toEqual([{ path: '/workspace/worktree', name: 'worktree' }]);
   });
 
-  it('stops descending at repository boundaries', async () => {
-    const { handler, readdir } = registerGitDirs({
-      '/workspace': [['outer', 'dir']],
-      '/workspace/outer': [['.git', 'dir'], ['inner', 'dir']],
-      '/workspace/outer/inner': [['.git', 'dir']],
+  it('lists repositories inside repositories after every repository outside one', async () => {
+    const { handler } = registerGitDirs({
+      '/workspace': [['api', 'dir'], ['group', 'dir'], ['web', 'dir']],
+      '/workspace/api': [['.git', 'dir'], ['sdk', 'dir']],
+      '/workspace/api/sdk': [['.git', 'file'], ['plugin', 'dir']],
+      '/workspace/api/sdk/plugin': [['.git', 'dir']],
+      '/workspace/group': [['deep', 'dir']],
+      '/workspace/group/deep': [['tool', 'dir']],
+      '/workspace/group/deep/tool': [['.git', 'dir']],
+      '/workspace/web': [['.git', 'dir']],
     });
 
     const res = await callGitDirs(handler, { path: '/workspace' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.repositories).toEqual([{ path: '/workspace/outer', name: 'outer' }]);
-    expect(readdir).not.toHaveBeenCalledWith('/workspace/outer/inner', { withFileTypes: true });
+    expect(res.body.repositories.map((repo) => repo.path)).toEqual([
+      '/workspace/api',
+      '/workspace/web',
+      '/workspace/group/deep/tool',
+      '/workspace/api/sdk',
+      '/workspace/api/sdk/plugin',
+    ]);
+    expect(res.body.complete).toBe(true);
+  });
+
+  it('reaches every repository outside the others before spending the budget inside them', async () => {
+    const tree = {
+      '/workspace': [['work', 'dir']],
+      '/workspace/work': [['client', 'dir']],
+      '/workspace/work/client': [['project', 'dir']],
+      '/workspace/work/client/project': [['.git', 'dir']],
+    };
+    const services = Array.from({ length: 55 }, (_, index) => `/workspace/service-${String(index).padStart(2, '0')}`);
+    for (const service of services) {
+      tree['/workspace'].push([path.posix.basename(service), 'dir']);
+      tree[service] = [['.git', 'dir']];
+      for (let first = 0; first < 8; first += 1) {
+        tree[service].push([`first-${first}`, 'dir']);
+        tree[`${service}/first-${first}`] = Array.from({ length: 7 }, (_, second) => [`second-${second}`, 'dir']);
+      }
+    }
+    const { handler } = registerGitDirs(tree);
+
+    const res = await callGitDirs(handler, { path: '/workspace' });
+
+    expect(res.body.repositories.map((repo) => repo.path)).toEqual([...services, '/workspace/work/client/project']);
+    expect(res.body.complete).toBe(false);
   });
 
   it('skips junk directories', async () => {
@@ -2638,6 +3011,7 @@ describe('fs git-dirs', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.repositories).toEqual([{ path: '/workspace/real', name: 'real' }]);
+    expect(res.body.complete).toBe(true);
     expect(readdir).not.toHaveBeenCalledWith('/workspace/node_modules', { withFileTypes: true });
   });
 
@@ -2659,6 +3033,8 @@ describe('fs git-dirs', () => {
       { path: '/workspace/api', name: 'api' },
       { path: '/workspace/web', name: 'web' },
     ]);
+    // `notes.md` is a link to a file: nothing was left unread.
+    expect(res.body.complete).toBe(true);
   });
 
   it('walks each real directory once, so a link loop or a second link to a repository does not repeat it', async () => {
@@ -2740,26 +3116,54 @@ describe('fs git-dirs', () => {
     });
   }
 
-  it('skips unreadable subtrees without failing the scan', async () => {
-    const tree = {
-      '/workspace': [['blocked', 'dir'], ['open', 'dir']],
-      '/workspace/open': [['.git', 'dir']],
-    };
-    const blockedError = Object.assign(new Error('denied'), { code: 'EACCES' });
-    const { handler } = registerGitDirs(tree, {
-      readdir: vi.fn(async (dirPath) => {
-        if (dirPath === '/workspace/blocked') {
+  for (const failing of ['readdir', 'realpath', 'stat']) {
+    it(`skips a subtree whose ${failing} fails and reports the walk incomplete`, async () => {
+      const tree = {
+        '/workspace': [['blocked', failing === 'stat' ? 'symlink' : 'dir'], ['open', 'dir']],
+        '/workspace/open': [['.git', 'dir']],
+      };
+      const blockedError = Object.assign(new Error('denied'), { code: 'EACCES' });
+      const failsOnBlocked = (name, answer) => async (dirPath) => {
+        if (failing === name && dirPath === '/workspace/blocked') {
           throw blockedError;
         }
-        return (tree[dirPath] ?? []).map(([name, type]) => createDirent(name, type));
-      }),
+        return answer(dirPath);
+      };
+      const { handler } = registerGitDirs(tree, {
+        readdir: vi.fn(failsOnBlocked('readdir', (dirPath) => (tree[dirPath] ?? []).map(([name, type]) => createDirent(name, type)))),
+        realpath: failsOnBlocked('realpath', (dirPath) => dirPath),
+        stat: failsOnBlocked('stat', (targetPath) => ({ isDirectory: () => Boolean(tree[targetPath]) })),
+      });
+
+      const res = await callGitDirs(handler, { path: '/workspace' });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.repositories).toEqual([{ path: '/workspace/open', name: 'open' }]);
+      expect(res.body.complete).toBe(false);
     });
+  }
 
-    const res = await callGitDirs(handler, { path: '/workspace' });
+  for (const code of ['ENOENT', 'ENOTDIR', 'ELOOP']) {
+    it(`calls the walk complete when a link leads to no directory (${code})`, async () => {
+      const tree = {
+        '/workspace': [['gone', 'symlink'], ['open', 'dir']],
+        '/workspace/open': [['.git', 'dir']],
+      };
+      const { handler } = registerGitDirs(tree, {
+        stat: async (targetPath) => {
+          if (targetPath === '/workspace/gone') {
+            throw Object.assign(new Error('no directory'), { code });
+          }
+          return { isDirectory: () => Boolean(tree[targetPath]) };
+        },
+      });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.repositories).toEqual([{ path: '/workspace/open', name: 'open' }]);
-  });
+      const res = await callGitDirs(handler, { path: '/workspace' });
+
+      expect(res.body.repositories).toEqual([{ path: '/workspace/open', name: 'open' }]);
+      expect(res.body.complete).toBe(true);
+    });
+  }
 });
 
 describe('fs stat directory scope (issue 3019)', () => {
@@ -2849,21 +3253,30 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
-      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-write'];
+      const helpers = (await readdir(new URL('./', import.meta.url))).filter((name) => name.endsWith('.ts') && !name.includes('.test.'));
       const require = createRequire(import.meta.url);
       const compiler = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin/tsc');
       execFileSync(process.execPath, [
         compiler, '--ignoreConfig', '--noCheck', '--noResolve', '--target', 'ES2022', '--module', 'ESNext',
         '--rootDir', fileURLToPath(new URL('../', import.meta.url)),
         '--outDir', directory,
-        ...helpers.map((name) => fileURLToPath(new URL(`./${name}.ts`, import.meta.url))),
+        ...helpers.map((name) => fileURLToPath(new URL(`./${name}`, import.meta.url))),
         fileURLToPath(new URL('../git/redaction.ts', import.meta.url)),
         fileURLToPath(new URL('../git/git-launch.ts', import.meta.url)),
+        fileURLToPath(new URL('../git/ignored-paths.ts', import.meta.url)),
+        fileURLToPath(new URL('../git/directory-entry.ts', import.meta.url)),
+        fileURLToPath(new URL('../git-process/index.ts', import.meta.url)),
          fileURLToPath(new URL('../shared/object-guards.ts', import.meta.url)),
+        fileURLToPath(new URL('../shared/keyed-serializer.ts', import.meta.url)),
          fileURLToPath(new URL('../path-realpath-cache.ts', import.meta.url)),
+        fileURLToPath(new URL('../process-title.ts', import.meta.url)),
+        fileURLToPath(new URL('../tunnels/executable-search.ts', import.meta.url)),
         ...['index', 'probe-process', 'while-reachable'].map((name) => fileURLToPath(new URL(`../directory-reachability/${name}.ts`, import.meta.url))),
       ], { cwd: directory, stdio: 'pipe' });
       await copyFile(new URL('../shared/guards.ts', import.meta.url), path.join(directory, 'shared/guards.js'));
+      // zod is one of the web package's bundleDependencies, so it ships inside the package; nothing else does.
+      await mkdir(path.join(directory, 'node_modules'));
+      await symlink(path.dirname(require.resolve('zod/package.json')), path.join(directory, 'node_modules/zod'), 'junction');
       expect(() => execFileSync('node', [
         '--input-type=module',
         '--eval',
@@ -2962,7 +3375,7 @@ describe('fs stat directory error handling', () => {
     const stat = vi.fn(async (targetPath) => {
       if (targetPath === '/gone') throw enoent;
       if (targetPath === '/file') return { isDirectory: () => false };
-      return { isDirectory: () => true };
+      return { isDirectory: () => true, dev: 1n, ino: { '/repo': 10n, '/link': 10n }[targetPath] ?? 0n };
     });
     registerFsRoutes(app, {
       os: { homedir: () => '/home/user' },
@@ -2989,8 +3402,8 @@ describe('fs stat directory error handling', () => {
     await handler({ body: { paths: ['/repo', '/link', '/unresolvable', '/gone', '/file'] } }, response);
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({ results: [
-      { path: '/repo', isDirectory: true, realPath: '/repo' },
-      { path: '/link', isDirectory: true, realPath: '/repo' },
+      { path: '/repo', isDirectory: true, realPath: '/repo', fileId: '1:10' },
+      { path: '/link', isDirectory: true, realPath: '/repo', fileId: '1:10' },
       { path: '/unresolvable', isDirectory: true },
       { path: '/gone', isDirectory: false, reason: 'not-found' },
       { path: '/file', isDirectory: false, reason: 'not-directory' },
@@ -3387,10 +3800,12 @@ describe('fs html preview grants', () => {
   const files = new Map([
     ['/workspace/site/index.html', '<img src="logo.png">'],
     ['/workspace/site/logo.png', 'png'],
+    ['/workspace/site/clip.mp4', '0123456789'],
     ['/workspace/data.json', '{}'],
     ['/home/user/.config/openchamber/projects/p1/canvases/c1/index.html', '<h1>canvas</h1>'],
     ['/home/user/.config/openchamber/projects/p1/canvases/c1/data.json', '[]'],
     ['/home/user/.config/openchamber/guest-auth.json', '{"token":"secret"}'],
+    ['/home/user/.config/openchamber/jwt-secret', 'fixture'],
     ['/tmp/mockup/index.html', '<h1>mockup</h1>'],
   ]);
 
@@ -3405,12 +3820,14 @@ describe('fs html preview grants', () => {
       os: { homedir: () => '/home/user' },
       path: path.posix,
       fsPromises: {
-        realpath: async (targetPath) => targetPath,
+        realpath: async (targetPath) => targetPath === '/workspace/site/link'
+          ? '/home/user/.config/openchamber/jwt-secret' : targetPath,
         stat: async (targetPath) => {
           if (!files.has(targetPath)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
           return { isFile: () => true, size: files.get(targetPath).length };
         },
         readFile: async (targetPath) => Buffer.from(files.get(targetPath)),
+        open: async (targetPath) => openBytes(Buffer.from(files.get(targetPath)))(),
       },
       spawn: vi.fn(),
       crypto: { randomUUID: () => `grant-${++uuid}` },
@@ -3427,14 +3844,37 @@ describe('fs html preview grants', () => {
       await mintHandler({ body: { path: pagePath }, query }, res);
       return res;
     };
-    const serve = async (url, query = {}) => {
+    const serve = async (url, query = {}, headers = {}) => {
       const match = url.match(serveRoute.routePath);
-      const res = createMockResponse();
-      await serveRoute.handler({ params: { 0: decodeURIComponent(match[1]), 1: decodeURIComponent(match[2]) }, query }, res);
-      return res;
+      const response = createStreamingResponse();
+      await serveRoute.handler({ params: { 0: decodeURIComponent(match[1]), 1: decodeURIComponent(match[2]) }, query, headers }, response.res);
+      await response.finished;
+      return response;
     };
     return { mint, serve };
   };
+
+  it('seeks within a sandboxed preview without serving partial HTML or granting access outside the root', async () => {
+    const { mint, serve } = register();
+    const { grant } = (await mint('/workspace/site/index.html')).body;
+    const read = (name, range) => serve(`/api/fs/preview/${grant}/workspace/site/${name}`, {}, { range });
+    const clip = await read('clip.mp4', 'bytes=2-5');
+    expect(clip.statusCode).toBe(206);
+    expect(clip.body).toBe('2345');
+    expect(clip.getHeader('content-length')).toBe('4');
+    expect(clip.getHeader('content-range')).toBe('bytes 2-5/10');
+    expect(clip.getHeader('accept-ranges')).toBe('bytes');
+    expect(clip.getHeader('content-security-policy')).toMatch(/^sandbox allow-scripts /);
+    expect(clip.getHeader('access-control-allow-origin')).toBe('null');
+    const invalid = await read('clip.mp4', 'bytes=10-');
+    expect(invalid.statusCode).toBe(416);
+    expect(invalid.getHeader('content-range')).toBe('bytes */10');
+    expect(invalid.body).toBe('');
+    expect((await read('link', 'bytes=0-')).statusCode).toBe(403);
+    const page = await read('index.html', 'bytes=0-1');
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('<script data-openchamber-preview-bridge>');
+  });
 
   it('serves a project page and its neighbours sandboxed, readable from script only inside the project', async () => {
     const { mint, serve } = register();
@@ -3446,6 +3886,7 @@ describe('fs html preview grants', () => {
     expect(page.statusCode).toBe(200);
     expect(page.getHeader('content-security-policy')).toMatch(/^sandbox allow-scripts /);
     expect(page.getHeader('content-security-policy')).not.toContain('allow-same-origin');
+    expect(page.getHeader('x-content-type-options')).toBe('nosniff');
     expect(page.getHeader('access-control-allow-origin')).toBe('null');
     // HTML carries the Files view's annotation bridge; other files are served as they are.
     expect(page.body.toString()).toContain('<script data-openchamber-preview-bridge>');
@@ -3455,10 +3896,11 @@ describe('fs html preview grants', () => {
     expect(sibling.body.toString()).toBe('{}');
     expect(sibling.getHeader('access-control-allow-origin')).toBe('null');
 
-    // OpenChamber's own folder can be embedded but never read from script.
-    const managed = await serve(`/api/fs/preview/${grant}/home/user/.config/openchamber/guest-auth.json`);
-    expect(managed.statusCode).toBe(200);
-    expect(managed.getHeader('access-control-allow-origin')).toBeUndefined();
+    for (const target of ['home/user/.config/openchamber/guest-auth.json', 'home/user/.config/openchamber/jwt-secret', 'workspace/site/link']) {
+      const denied = await serve(`/api/fs/preview/${grant}/${target}`);
+      expect(denied.statusCode).toBe(403);
+      expect(denied.getHeader('access-control-allow-origin')).toBeUndefined();
+    }
   });
 
   it('limits a page inside the OpenChamber folder to reading its own folder', async () => {
@@ -3470,6 +3912,7 @@ describe('fs html preview grants', () => {
     expect(data.getHeader('access-control-allow-origin')).toBe('null');
 
     const secret = await serve(`/api/fs/preview/${grant}/home/user/.config/openchamber/guest-auth.json`);
+    expect(secret.statusCode).toBe(403);
     expect(secret.getHeader('access-control-allow-origin')).toBeUndefined();
 
     // Inline preview reads enforce readRoot server-side so secret bytes never enter data: URLs.
@@ -3484,7 +3927,7 @@ describe('fs html preview grants', () => {
     expect((await serve('/api/fs/preview/forged/workspace/site/index.html')).statusCode).toBe(403);
 
     const { grant } = (await mint('/workspace/site/index.html')).body;
-    expect((await serve(`/api/fs/preview/${grant}/etc/passwd`)).statusCode).toBe(400);
+    expect((await serve(`/api/fs/preview/${grant}/etc/passwd`)).statusCode).toBe(403);
     expect((await mint('/etc/passwd')).statusCode).toBe(400);
   });
 
@@ -3498,7 +3941,7 @@ describe('fs html preview grants', () => {
     expect(page.statusCode).toBe(200);
     expect(page.getHeader('access-control-allow-origin')).toBe('null');
 
-    expect((await serve(`/api/fs/preview/${grant}/workspace/data.json`)).statusCode).toBe(400);
+    expect((await serve(`/api/fs/preview/${grant}/workspace/data.json`)).statusCode).toBe(403);
   });
 });
 
@@ -3545,8 +3988,118 @@ describe('GET /api/fs/find-by-name', () => {
     expect((await ask('util.ts')).body.paths.sort()).toEqual([path.join(repo, 'lib/util.ts'), path.join(repo, 'src/util.ts')].sort());
     expect((await ask('README.md')).body).toEqual({ paths: [path.join(repo, 'README.md')] });
     expect((await ask('Missing.ts')).body).toEqual({ paths: [] });
-    for (const bad of ['src/util.ts', '*.ts', '', '..']) {
+    for (const bad of ['*.ts', '', '..', '/etc/passwd', '../outside/util.ts', 'src//util.ts', './util.ts', 'C:/util.ts', 'src/']) {
       expect((await ask(bad)).statusCode, bad).toBe(400);
+    }
+  });
+
+  const lookup = async (name, query = {}) => {
+    const { spawn } = await import('node:child_process');
+    const { app, getRoute } = createRouteRegistry();
+    registerFsRoutes(app, {
+      os: { homedir: () => '/home/user' },
+      path,
+      fsPromises: nativeFs,
+      spawn,
+      crypto: { randomUUID: () => 'job-0' },
+      normalizeDirectoryPath: (p) => p,
+      resolveProjectDirectory: async () => ({ directory: repo }),
+      buildAugmentedPath: () => '/usr/bin',
+      resolveGitBinaryForSpawn: () => 'git',
+      openchamberUserConfigRoot: '/home/user/.config',
+    });
+    const res = createMockResponse();
+    await getRoute('GET', '/api/fs/find-by-name')({ query: { name, ...query }, headers: {} }, res);
+    return res.body;
+  };
+
+  it('reports a folder git cannot list as a failure, not as no match', async () => {
+    await rm(path.join(repo, '.git'), { recursive: true, force: true });
+    expect(await lookup('README.md')).toEqual({ error: 'Could not list the workspace files' });
+  });
+
+  it('leaves deleted tracked files out of a live lookup only', async () => {
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    await rm(path.join(repo, 'lib/util.ts'));
+    expect((await lookup('util.ts')).paths).toHaveLength(2);
+    expect(await lookup('util.ts', { live: 'true' })).toEqual({ paths: [path.join(repo, 'src/util.ts')] });
+  });
+
+  it('resolves a relative path suffix the way an agent writes it', async () => {
+    expect(await lookup('src/util.ts')).toEqual({ paths: [path.join(repo, 'src/util.ts')] });
+    expect(await lookup('chat/Renderer.tsx')).toEqual({ paths: [path.join(repo, 'src/chat/Renderer.tsx')] });
+  });
+
+  it('keeps a trailing space as part of the file name', async () => {
+    expect(await lookup('chat/Renderer.tsx ')).toEqual({ paths: [] });
+    await nativeFs.writeFile(path.join(repo, 'src', 'chat', 'Renderer.tsx '), 'x');
+    expect(await lookup('chat/Renderer.tsx ')).toEqual({ paths: [path.join(repo, 'src/chat/Renderer.tsx ')] });
+    expect(await lookup('chat/Renderer.tsx')).toEqual({ paths: [path.join(repo, 'src/chat/Renderer.tsx')] });
+  });
+
+  it('counts a conflicted file once, also toward the limit of 20 matches', async () => {
+    const blob = execFileSync('git', ['hash-object', '-w', 'README.md'], { cwd: repo }).toString().trim();
+    const names = Array.from({ length: 21 }, (_, index) => `many/${String(index).padStart(2, '0')}/same.ts`);
+    const stages = (file) => [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\t${file}\n`).join('');
+    execFileSync('git', ['update-index', '--index-info'], { cwd: repo, input: [...names, 'merge/conflict.ts'].map(stages).join('') });
+
+    expect(await lookup('conflict.ts')).toEqual({ paths: [path.join(repo, 'merge/conflict.ts')] });
+    expect((await lookup('same.ts')).paths).toEqual(names.slice(0, 20).map((name) => path.join(repo, name)));
+  });
+});
+
+describe('GET /api/fs/list with gitignored files hidden', () => {
+  it('leaves out ignored files whose names git reads as a pattern or quotes, also with pathspec settings inherited', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'oc-file-list-route-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo });
+      await nativeFs.writeFile(path.join(repo, '.gitignore'), 'page*.ts\n*.log\n');
+      for (const name of ['page1.ts', 'page[1].ts', 'é.log', 'visible.txt']) await nativeFs.writeFile(path.join(repo, name), '');
+      execFileSync('git', ['add', '-f', '.gitignore', 'page1.ts'], { cwd: repo });
+      for (const name of ['Git_Glob_Pathspecs', 'GIT_ICASE_PATHSPECS']) vi.stubEnv(name, '1');
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => '/home/user' }, path, fsPromises: nativeFs,
+        crypto: { randomUUID: () => 'job-0' }, normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: repo }),
+        buildAugmentedPath: () => '/usr/bin', resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: '/home/user/.config',
+      });
+      const response = createMockResponse();
+      await getRoute('GET', '/api/fs/list')({ query: { path: repo, respectGitignore: 'true' } }, response);
+      expect(response.body.entries.map((entry) => entry.name).sort()).toEqual(['.git', '.gitignore', 'page1.ts', 'visible.txt']);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves out a file below an ignored folder that a sparse checkout keeps only in the index', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'oc-file-list-route-'));
+    try {
+      const git = (...args) => execFileSync('git', args, { cwd: repo });
+      git('init', '-q');
+      await nativeFs.mkdir(path.join(repo, 'out/hidden'), { recursive: true });
+      await nativeFs.writeFile(path.join(repo, 'out/.gitignore'), 'hidden/\n');
+      await nativeFs.writeFile(path.join(repo, 'out/hidden/file1.env'), '');
+      git('add', '-f', 'out');
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Init');
+      git('sparse-checkout', 'set', '--no-cone', '/*', '!/out/');
+      await nativeFs.mkdir(path.join(repo, 'out/hidden'), { recursive: true });
+      for (const name of ['file1.env', 'file[1].env']) await nativeFs.writeFile(path.join(repo, 'out/hidden', name), '');
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => '/home/user' }, path, fsPromises: nativeFs,
+        crypto: { randomUUID: () => 'job-0' }, normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: repo }),
+        buildAugmentedPath: () => '/usr/bin', resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: '/home/user/.config',
+      });
+      const response = createMockResponse();
+      await getRoute('GET', '/api/fs/list')({ query: { path: path.join(repo, 'out/hidden'), respectGitignore: 'true' } }, response);
+      expect(response.body.entries.map((entry) => entry.name)).toEqual(['file1.env']);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
     }
   });
 });
@@ -3650,9 +4203,9 @@ describe('GET /api/fs/search', () => {
   });
 
   it('reads Git ignores once per repository and preserves nested rules and tracked files', async () => {
-    const { spawn } = await import('node:child_process');
+    const { spawnGit } = await import('../git-process/index.js');
     const gitReads = [];
-    const ask = await register({ spawn: (...args) => { gitReads.push(args[1][1]); return spawn(...args); } });
+    const ask = await register({ startGit: (...args) => { gitReads.push(args[1][1]); return spawnGit(...args); } });
     for (let index = 0; index < 12; index++) {
       const directory = path.join(repo, `dir-${index}`);
       await mkdir(directory);

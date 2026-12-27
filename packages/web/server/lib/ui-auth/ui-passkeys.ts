@@ -1,15 +1,13 @@
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import type { Request } from '../shared/http-contracts.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 export interface PasskeyOptions {
   passwordBinding?: string;
   readSettingsFromDiskMigrated?: (() => Promise<{ publicOrigin?: unknown }>) | undefined;
   storeFile?: string;
-  rpName?: string;
-  challengeTtlMs?: number;
 }
 
 export interface StoredPasskey {
@@ -24,6 +22,13 @@ export interface StoredPasskey {
   label: string;
   customLabel?: string | null;
   rpID: string;
+  accountId: string | null;
+  accessEpoch: number | null;
+}
+
+export interface PasskeyAccount {
+  accountId: string;
+  accessEpoch: number;
 }
 
 interface PasskeyStore {
@@ -58,6 +63,8 @@ interface PasskeyInput {
   lastUsedAt?: unknown;
   label?: unknown;
   customLabel?: unknown;
+  accountId?: unknown;
+  accessEpoch?: unknown;
 }
 
 interface StoreInput {
@@ -88,9 +95,7 @@ const DEFAULT_STORE_VERSION = 1;
 const DEFAULT_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_RP_NAME = 'OpenChamber';
 
-const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
+const OPENCHAMBER_DATA_DIR = openChamberDataDir();
 
 const PASSKEY_STORE_FILE = path.join(OPENCHAMBER_DATA_DIR, 'ui-passkeys.json');
 
@@ -135,7 +140,7 @@ const normalizeHost = (value: string) => {
 
 const isLocalRpId = (rpID: string) => rpID === 'localhost' || rpID === '127.0.0.1' || rpID === '::1';
 
-const getCurrentRequestOrigin = (req: Request) => {
+export const getCurrentRequestOrigin = (req: Pick<Request, 'headers' | 'socket'>) => {
   const forwardedProto = isString(req.headers['x-forwarded-proto'])
     ? req.headers['x-forwarded-proto'].split(',')[0]?.trim().toLowerCase() ?? ''
     : '';
@@ -183,6 +188,8 @@ const parseStoredPasskey = (record: StoreInput['passkeys']): StoredPasskey | nul
     label: normalizeLabel(record.label, 'Unnamed device'),
     customLabel: normalizeOptionalLabel(record.customLabel),
     rpID: record.rpID,
+    accountId: isString(record.accountId) ? record.accountId : null,
+    accessEpoch: isNumber(record.accessEpoch) ? record.accessEpoch : null,
   };
 };
 
@@ -190,8 +197,6 @@ export const createUiPasskeys = ({
   passwordBinding,
   readSettingsFromDiskMigrated,
   storeFile = PASSKEY_STORE_FILE,
-  rpName = DEFAULT_RP_NAME,
-  challengeTtlMs = DEFAULT_CHALLENGE_TTL_MS,
 }: PasskeyOptions = {}) => {
   const registrationChallenges = new Map<string, RegistrationChallenge>();
   const authenticationChallenges = new Map<string, Challenge>();
@@ -453,7 +458,7 @@ export const createUiPasskeys = ({
     }
 
     const options = await (await loadWebAuthn()).generateRegistrationOptions({
-      rpName,
+      rpName: DEFAULT_RP_NAME,
       rpID,
       userID,
       userName: 'openchamber-ui',
@@ -477,7 +482,7 @@ export const createUiPasskeys = ({
       rpID,
       label: normalizeLabel(label, 'This device'),
       createdAt: Date.now(),
-      expiresAt: Date.now() + challengeTtlMs,
+      expiresAt: Date.now() + DEFAULT_CHALLENGE_TTL_MS,
     });
 
     return {
@@ -486,7 +491,7 @@ export const createUiPasskeys = ({
     };
   };
 
-  const finishRegistration = async (input: VerificationInput['response']) => {
+  const finishRegistration = async (input: VerificationInput['response'], account: PasskeyAccount | null = null) => {
     const payload = hasProperties(input) ? input : undefined;
     assertEnabled();
     cleanupChallengeMap(registrationChallenges);
@@ -536,6 +541,8 @@ export const createUiPasskeys = ({
       lastUsedAt: null,
       label: matchingRecord.label,
       rpID: matchingRecord.rpID,
+      accountId: account?.accountId ?? null,
+      accessEpoch: account?.accessEpoch ?? null,
     });
 
     persistStore({
@@ -579,7 +586,7 @@ export const createUiPasskeys = ({
       expectedOrigins: await buildOriginCandidates(req),
       expectedRPIDs: [rpID],
       createdAt: Date.now(),
-      expiresAt: Date.now() + challengeTtlMs,
+      expiresAt: Date.now() + DEFAULT_CHALLENGE_TTL_MS,
     });
 
     return {
@@ -649,7 +656,10 @@ export const createUiPasskeys = ({
       passkeys: nextPasskeys,
     });
 
-    return { verified: true };
+    const account: PasskeyAccount | null = passkey.accountId === null
+      ? null
+      : { accountId: passkey.accountId, accessEpoch: passkey.accessEpoch ?? 0 };
+    return { verified: true, account };
   };
 
   const dispose = () => {

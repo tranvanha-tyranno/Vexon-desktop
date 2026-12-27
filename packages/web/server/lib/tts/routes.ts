@@ -5,13 +5,13 @@ import type { Application } from '../shared/http-contracts.js';
 import type { SayTtsCapability } from './capability-runtime.js';
 import { normalizeCustomOpenAIBaseURL } from './base-url.js';
 import { normalizeEndpointPath } from './endpoint-path.js';
-import { summarizeText, sanitizeForTTS, sanitizeForNote } from '../text/summarization.js';
 
 import { detectTextLanguage, languageOfLocale, pickVoiceForLanguage } from './language-detect.js';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
 import { approveProviderServer, approveSpeechServer, describeVoiceKeys, readSpeechServerKey, readVoiceKey, speechServerKeyId, updateVoiceKeys, voiceKeysPatchSchema } from './voice-keys.js';
 import { approvedProviderKey, describeKeyProviders, findKeyProvider } from './provider-keys.js';
 import { listCustomServerVoices } from './voices.js';
+import { generateOpenCodeSpeech, OpenCodeVoiceError, readOpenCodeVoiceModels } from './opencode-voice.js';
 
 const optionalText = z.string().optional().catch(undefined);
 const optionalNumber = z.number().optional().catch(undefined);
@@ -28,11 +28,10 @@ const speakBodySchema = z.object({
   endpointPath: z.unknown().optional(),
 }).catch({});
 
-const summarizeBodySchema = z.object({
+const openCodeSpeechBodySchema = z.object({
   text: optionalText,
-  threshold: optionalNumber,
-  maxLength: optionalNumber,
-  mode: optionalText,
+  model: optionalText,
+  voice: optionalText,
 }).catch({});
 
 const sayBodySchema = z.object({
@@ -41,6 +40,7 @@ const sayBodySchema = z.object({
   rate: optionalNumber,
   language: z.unknown().optional(),
   languageSample: optionalText,
+  languageVoices: z.array(z.object({ language: z.string(), voice: z.string() })).max(100).optional().catch(undefined),
 }).catch({});
 
 const voicesBodySchema = z.object({
@@ -57,16 +57,6 @@ const voicesApprovalBodySchema = z.object({
 const voiceKeysQuerySchema = z.object({ speechServer: optionalText }).catch({});
 
 const keyProvidersQuerySchema = z.object({ baseURL: optionalText }).catch({});
-
-const sttHeadersSchema = z.object({
-  'content-type': optionalText,
-  'x-base-url': optionalText,
-  'x-key-provider': optionalText,
-  'x-model': optionalText,
-  'x-language': optionalText,
-  'x-endpoint-path': z.unknown().optional(),
-  authorization: optionalText,
-}).catch({});
 
 const checkVoicesBaseURL = (baseURL: z.infer<typeof voicesBodySchema>['baseURL']) => {
   const base = normalizeCustomOpenAIBaseURL(baseURL);
@@ -115,37 +105,40 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
     }
   });
 
-  app.post('/api/voice/token', async (req, res) => {
-    console.log('[Voice] Token request received:', {
-      contentType: req.headers['content-type'] || null,
-    });
+  app.get('/api/voice/opencode/models', async (_req, res) => {
     try {
-      if (isEnterpriseMode()) {
-        return res.status(403).json({ allowed: false, error: ENTERPRISE_MODE_ERROR });
-      }
-      const openaiApiKey = process.env.OPENAI_API_KEY;
-      console.log('[Voice] OpenAI API Key present:', !!openaiApiKey);
-
-      if (!openaiApiKey) {
-        return res.status(503).json({
-          allowed: false,
-          error: 'OpenAI voice service not configured. Set OPENAI_API_KEY environment variable.'
-        });
-      }
-
-      res.json({
-        allowed: true,
-        provider: 'openai',
-        message: 'OpenAI TTS is available'
-      });
+      res.json(await readOpenCodeVoiceModels());
     } catch (error) {
-      console.error('[Voice] Token generation error:', error);
-      res.status(500).json({
-        allowed: false,
-        error: 'Voice service error'
-      });
+      console.warn('[voice] OpenCode voice models are unreadable:', error instanceof Error ? error.message : error);
+      res.status(503).json({ error: 'The OpenCode voice models could not be read' });
     }
   });
+
+  app.post('/api/voice/opencode/speech', async (req, res) => {
+    if (!req.is('application/json')) {
+      return res.status(415).json({ error: 'Send the speech request as JSON' });
+    }
+    const { text, model, voice } = openCodeSpeechBodySchema.parse(bodyOf(req.body));
+    if (!text?.trim()) return res.status(400).json({ error: 'Text is required' });
+    const left = new AbortController();
+    res.once('close', () => left.abort());
+    try {
+      const { buffer, contentType } = await generateOpenCodeSpeech({ model, text: text.trim(), voice, signal: left.signal });
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Content-Length', buffer.length);
+      return res.send(buffer);
+    } catch (error) {
+      if (left.signal.aborted) return undefined;
+      if (error instanceof OpenCodeVoiceError) {
+        return res.status(error.status).json({ error: error.message, reasonCode: error.reasonCode });
+      }
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Speech generation failed' });
+    }
+  });
+
+  app.post(['/api/voice/token', '/api/text/summarize', '/api/stt/transcribe'], (_req, res) =>
+    res.status(410).json({ error: 'This OpenChamber route has been retired' }));
 
   app.post('/api/tts/speak', async (req, res) => {
     if (!req.is('application/json')) {
@@ -256,32 +249,6 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
     }
   });
 
-  app.post('/api/text/summarize', async (req, res) => {
-    try {
-      const { text, threshold = 200, maxLength = 500, mode = 'tts' } = summarizeBodySchema.parse(bodyOf(req.body));
-
-      if (!text || !text.trim()) {
-        return res.status(400).json({ error: 'Text is required' });
-      }
-
-      const result = await summarizeText({
-        text,
-        threshold,
-        maxLength,
-        mode,
-      });
-
-      return res.json(result);
-    } catch (error) {
-      console.error('[Summarize] Error:', error);
-      const body = summarizeBodySchema.parse(bodyOf(req.body));
-      const sanitized = body.mode === 'note'
-        ? sanitizeForNote(body.text || '')
-        : sanitizeForTTS(body.text || '');
-      return res.json({ summary: sanitized, summarized: false, reason: error instanceof Error ? error.message : undefined });
-    }
-  });
-
   app.get('/api/tts/status', async (_req, res) => {
     try {
       const { ttsService } = await getTtsModule();
@@ -308,7 +275,7 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
       return res.status(415).json({ error: 'Send the speech request as JSON' });
     }
     try {
-      const { text, rate = 200, language, languageSample, voice: requestedVoice } = sayBodySchema.parse(bodyOf(req.body));
+      const { text, rate = 200, language, languageSample, languageVoices, voice: requestedVoice } = sayBodySchema.parse(bodyOf(req.body));
       let voice = requestedVoice?.trim() ? requestedVoice.trim() : 'Samantha';
 
       if (!text || !text.trim()) {
@@ -325,6 +292,10 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
         const voices = Array.isArray(capability?.voices) ? capability.voices : [];
         const sample = languageSample?.trim() ? languageSample.slice(0, 4000) : text;
         resolvedLanguage = detectTextLanguage(sample).language;
+        const preference = languageVoices?.find(item => item.language === resolvedLanguage);
+        if (preference && voices.some(entry => entry.name === preference.voice && languageOfLocale(entry.locale) === resolvedLanguage)) {
+          voice = preference.voice;
+        }
         const chosen = voices.find((entry) => entry.name === voice);
         if (languageOfLocale(chosen?.locale) !== resolvedLanguage) {
           const match = pickVoiceForLanguage(resolvedLanguage, voices);
@@ -339,7 +310,7 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
       const path = await import('node:path');
       const execFileAsync = promisify(execFile);
 
-      const tempFile = path.join(os.tmpdir(), `say-${Date.now()}.m4a`);
+      const tempFile = path.join(os.tmpdir(), `say-${crypto.randomUUID()}.m4a`);
 
       console.log('[TTS-Say] Generating speech:', { textLength: text.length, voice, rate });
 
@@ -361,67 +332,4 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
       });
     }
   });
-
-  app.post(
-    '/api/stt/transcribe',
-    express.raw({ type: (req) => (req.headers['content-type'] || '').startsWith('audio/'), limit: '20mb' }),
-    async (req, res) => {
-      try {
-        const { transcribeAudio } = await import('./stt.js');
-
-        const headers = sttHeadersSchema.parse(req.headers);
-        const [mimeType = ''] = (headers['content-type'] || 'audio/webm').split(',').map((part) => part.trim());
-        const baseURL = headers['x-base-url']?.trim() ?? '';
-        const model = headers['x-model']?.trim() || 'deepdml/faster-whisper-large-v3-turbo-ct2';
-        const language = headers['x-language']?.trim() || undefined;
-        const endpointPathResult = normalizeEndpointPath(headers['x-endpoint-path']);
-        if (endpointPathResult.error) {
-          return res.status(400).json({ error: endpointPathResult.error });
-        }
-        const endpointPath = endpointPathResult.value;
-        const authHeader = headers.authorization?.trim() ?? '';
-        const apiKey = (authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined)
-          || readVoiceKey('stt');
-
-        if (!req.body || !Buffer.isBuffer(req.body) || req.body.length === 0) {
-          return res.status(400).json({ error: 'Audio data is required' });
-        }
-
-        if (!baseURL) {
-          return res.status(400).json({ error: 'X-Base-URL header is required' });
-        }
-
-        const providerKey = apiKey ? undefined : await approvedProviderKey(headers['x-key-provider'], baseURL);
-        console.log('[STT] Transcribing audio:', {
-          bytes: req.body.length,
-          mimeType,
-          model,
-          baseURL,
-          language,
-          hasApiKey: Boolean(apiKey || providerKey),
-        });
-
-        const transcript = await transcribeAudio({
-          audioBuffer: req.body,
-          mimeType,
-          model,
-          baseURL,
-          apiKey,
-          providerKey,
-          language,
-          endpointPath,
-        });
-
-        console.log('[STT] Transcript:', providerKey ? { length: transcript?.length } : transcript?.slice(0, 120));
-        res.json({ transcript: transcript ?? '' });
-      } catch (error) {
-        console.error('[STT] Error:', error);
-        if (!res.headersSent) {
-          res.status(500).json({
-            error: error instanceof Error ? error.message : 'Transcription failed',
-          });
-        }
-      }
-    }
-  );
 }

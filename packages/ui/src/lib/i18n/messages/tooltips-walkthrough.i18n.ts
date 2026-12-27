@@ -144,4 +144,22 @@ export const tooltipsWalkthroughI18n = {
     "contextTooltips.walkthrough.openChanges": "Mở tất cả thay đổi",
     "contextTooltips.walkthrough.checkAgain": "Kiểm tra lại",
   },
+  it: {
+    'contextTooltips.walkthrough.generate': 'Spiega queste modifiche passo per passo',
+    'contextTooltips.walkthrough.regenerate': 'Genera un nuovo percorso guidato',
+    'contextTooltips.walkthrough.stop': 'Interrompi la generazione del percorso guidato',
+    'contextTooltips.walkthrough.generateRequested': 'Genera per questa lingua e questo modello',
+    'contextTooltips.walkthrough.regenerateStale': 'Genera di nuovo per il codice attuale',
+    'contextTooltips.walkthrough.openChanges': 'Apri tutte le modifiche',
+    'contextTooltips.walkthrough.checkAgain': 'Controlla di nuovo',
+  },
+  gl: {
+    "contextTooltips.walkthrough.generate": "Explicar estes cambios paso a paso",
+    "contextTooltips.walkthrough.regenerate": "Xerar un percorrido novo",
+    "contextTooltips.walkthrough.stop": "Deter a xeración do percorrido",
+    "contextTooltips.walkthrough.generateRequested": "Xerar para este idioma e modelo",
+    "contextTooltips.walkthrough.regenerateStale": "Volver xerar para o código actual",
+    "contextTooltips.walkthrough.openChanges": "Abrir todos os cambios",
+    "contextTooltips.walkthrough.checkAgain": "Comprobar de novo",
+  },
 };

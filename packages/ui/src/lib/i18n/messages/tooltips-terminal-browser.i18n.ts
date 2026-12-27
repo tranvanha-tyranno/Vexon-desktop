@@ -144,4 +144,22 @@ export const tooltipsTerminalBrowserI18n = {
     "contextTooltips.terminalBrowser.device.schemeLight": "Hiển thị trang ở chế độ sáng",
     "contextTooltips.terminalBrowser.device.schemeDark": "Hiển thị trang ở chế độ tối",
   },
+  it: {
+    'contextTooltips.terminalBrowser.terminal.newTab': 'Nuova scheda del terminale',
+    'contextTooltips.terminalBrowser.quickKeys.escape': 'Invia il tasto Esc',
+    'contextTooltips.terminalBrowser.quickKeys.holdModifier': 'Tieni premuto {key} per il tasto successivo',
+    'contextTooltips.terminalBrowser.quickKeys.releaseModifier': 'Rilascia {key}',
+    'contextTooltips.terminalBrowser.device.schemeSystem': "Usa l'aspetto di sistema",
+    'contextTooltips.terminalBrowser.device.schemeLight': 'Mostra la pagina in modalità chiara',
+    'contextTooltips.terminalBrowser.device.schemeDark': 'Mostra la pagina in modalità scura',
+  },
+  gl: {
+    "contextTooltips.terminalBrowser.terminal.newTab": "Nova lapela de terminal",
+    "contextTooltips.terminalBrowser.quickKeys.escape": "Enviar a tecla Escape",
+    "contextTooltips.terminalBrowser.quickKeys.holdModifier": "Manter {key} para a seguinte tecla",
+    "contextTooltips.terminalBrowser.quickKeys.releaseModifier": "Soltar {key}",
+    "contextTooltips.terminalBrowser.device.schemeSystem": "Usar a aparencia do sistema",
+    "contextTooltips.terminalBrowser.device.schemeLight": "Amosar a páxina en modo claro",
+    "contextTooltips.terminalBrowser.device.schemeDark": "Amosar a páxina en modo escuro",
+  },
 };

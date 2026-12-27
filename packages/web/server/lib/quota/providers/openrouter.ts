@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -11,7 +12,8 @@ import {
   toNumber,
   asObject,
   asNonEmptyString,
-  formatMoney
+  formatMoney,
+  requestFailureMessage,
 } from '../utils/index.js';
 import type { UsageWindow } from '../utils/contracts.js';
 
@@ -105,7 +107,7 @@ export const fetchQuota = async () => {
   const timeoutSignal = AbortSignal.timeout(15_000);
 
   try {
-    const response = await fetch(`${resolveQuotaBase() ?? OPENROUTER_API_BASE}/key`, {
+    const response = await fetchWithOutboundProxy(`${resolveQuotaBase() ?? OPENROUTER_API_BASE}/key`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -222,20 +224,12 @@ export const fetchQuota = async () => {
       usage: { windows }
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId,
       providerName,
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed')
+      error: requestFailureMessage(error, timeoutSignal)
     });
   }
 };

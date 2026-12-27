@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { linuxAppImageArchSuffix, readElfArchitecture, verifyExtractedPayload } from './verify-linux-appimage.mjs';
+import { readElfArchitecture } from './binary-architecture.mjs';
+import { linuxAppImageArchSuffix, verifyExtractedPayload } from './verify-linux-appimage.mjs';
 
 const writeElf = (filePath, architecture) => {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -28,7 +29,7 @@ const createPayload = () => {
   ].join('\n'));
   writeElf(path.join(root, 'openchamber'), 'x64');
   writeElf(path.join(root, 'resources/ripgrep/rg'), 'x64');
-  for (const name of ['pty.node', 'sherpa-onnx.node']) {
+  for (const name of ['pty.node', 'sherpa-onnx.node', 'piper-phonemize.node']) {
     writeElf(path.join(root, 'resources/app.asar.unpacked/node_modules', name), 'x64');
   }
   writeIcon(root, 'usr/share/icons/hicolor/512x512/apps/openchamber.png');
@@ -68,7 +69,7 @@ test('verifies identity, version, and native payload architecture', () => {
       expectedOpenCodeVersion: '1.17.18',
       checkOpenCodeServer: () => ({ version: '1.17.18' }),
     });
-    assert.equal(result.nativeModuleCount, 2);
+    assert.equal(result.nativeModuleCount, 3);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -115,7 +116,7 @@ test('accepts a scalable theme icon', () => {
   try {
     fs.rmSync(path.join(root, 'usr/share/icons/hicolor/512x512'), { recursive: true });
     writeIcon(root, 'usr/share/icons/hicolor/scalable/apps/openchamber.svg');
-    assert.equal(verify(root).nativeModuleCount, 2);
+    assert.equal(verify(root).nativeModuleCount, 3);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readManagedCredential } from '../credentials/providers.js';
 import type { ExeDevCredential } from '../credentials/contracts.js';
@@ -43,7 +44,7 @@ export const parseExeDevUsage = z.unknown().transform((payload) => {
   };
 }).parse;
 
-export const fetchExeDevUsage = async (credential: ExeDevCredential, fetchImpl = fetch) => {
+export const fetchExeDevUsage = async (credential: ExeDevCredential, fetchImpl: typeof fetch = fetchWithOutboundProxy) => {
   const response = await fetchImpl(EXEC_URL, {
     method: 'POST',
     headers: {
@@ -71,7 +72,7 @@ export const fetchQuota = async () => {
   }
 
   try {
-    const windows = await fetchExeDevUsage(credential);
+    const windows = await fetchExeDevUsage(credential, fetchWithOutboundProxy);
     return buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows } });
   } catch (error) {
     return buildResult({

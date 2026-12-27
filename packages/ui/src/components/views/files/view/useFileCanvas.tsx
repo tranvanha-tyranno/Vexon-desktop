@@ -5,6 +5,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useUIStore } from '@/stores/useUIStore';
 import { useI18n } from '@/lib/i18n';
 import { type useFileDraft, type useFileSaving } from './useFileSaving';
+import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
 import { GuestFileEditor } from '@/components/views/files/GuestFileEditor';
 import { type useFileKinds } from './useFileKinds';
@@ -27,15 +28,16 @@ export function useFileCanvasState() {
   return { canvasRemountNonce, setCanvasRemountNonce, canvasEditorRef, canvasDirty, setCanvasDirty, canvasDirtyRef, binaryCanvasRef, canvasSaved, setCanvasSaved, canvasWrapperRef, canvasLastEditAtRef };
 }
 
-export function useFileCanvas({ canvasState, draft, fileAssets, fileDocument, fileKinds, filePreviewModes, filePreviewRendering, fileSaving, tabs, viewModes, files, t }: {
+export function useFileCanvas({ canvasState, draft, fileAssets, fileDocument, fileKinds, filePreviewModes, filePreviewRendering, fileSaving, scope, tabs, viewModes, files, t }: {
   canvasState: Pick<ReturnType<typeof useFileCanvasState>, 'binaryCanvasRef' | 'canvasEditorRef' | 'canvasLastEditAtRef' | 'canvasRemountNonce' | 'canvasWrapperRef' | 'setCanvasDirty' | 'setCanvasRemountNonce'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
   fileAssets: Pick<ReturnType<typeof useFileAssets>, 'loadCanvasBytes'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'editorDocumentPath' | 'loadedFilePath'>;
-  fileKinds: Pick<ReturnType<typeof useFileKinds>, 'binaryCanvas' | 'displaySelectedPath' | 'guestFileEditor'>;
+  fileKinds: Pick<ReturnType<typeof useFileKinds>, 'binaryCanvas' | 'displaySelectedPath' | 'guestFileEditor' | 'hasUnknownEncoding'>;
   filePreviewModes: Pick<ReturnType<typeof useFilePreviewModes>, 'handleCanvasUnsupported'>;
   filePreviewRendering: Pick<ReturnType<typeof useFilePreviewRendering>, 'showCanvas'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'saveNow'>;
+  scope: Pick<ReturnType<typeof useFileScope>, 'currentDirectory' | 'parked'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileIsOutsideWorkspace' | 'selectedFilePathRef'>;
   viewModes: Pick<ReturnType<typeof useFileViewModes>, 'canvasViewModeByPathRef' | 'setCanvasViewMode'>;
   files: ReturnType<typeof useRuntimeAPIs>['files'];
@@ -45,7 +47,7 @@ export function useFileCanvas({ canvasState, draft, fileAssets, fileDocument, fi
   const { draftContent } = draft;
   const { loadCanvasBytes } = fileAssets;
   const { editorDocumentPath, loadedFilePath } = fileDocument;
-  const { binaryCanvas, displaySelectedPath, guestFileEditor } = fileKinds;
+  const { binaryCanvas, displaySelectedPath, guestFileEditor, hasUnknownEncoding } = fileKinds;
   const { handleCanvasUnsupported } = filePreviewModes;
   const { showCanvas } = filePreviewRendering;
   const { saveNow } = fileSaving;
@@ -76,11 +78,12 @@ export function useFileCanvas({ canvasState, draft, fileAssets, fileDocument, fi
         guestId={guestFileEditor.guestId}
         editorId={guestFileEditor.editor.id}
         title={guestFileEditor.editor.title}
+        pinnedDirectory={scope.parked ? scope.currentDirectory : undefined}
         contentKind={binaryCanvas ? 'binary' : 'text'}
         path={displaySelectedPath || selectedFile.path}
         content={draftContent}
         loadBytes={loadCanvasBytes}
-        readOnly={!selectedFile || selectedFileIsOutsideWorkspace || !files.writeFile || (binaryCanvas && !files.uploadFile)}
+        readOnly={!selectedFile || selectedFileIsOutsideWorkspace || hasUnknownEncoding || !files.writeFile || (binaryCanvas && !files.uploadFile)}
         onDirtyChange={setCanvasDirty}
         onEdit={() => { canvasLastEditAtRef.current = Date.now(); }}
         onSaveRequest={saveNow}

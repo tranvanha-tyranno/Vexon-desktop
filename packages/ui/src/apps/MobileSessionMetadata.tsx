@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { useTabletLayout } from '@/lib/device';
+import { GuestMachine } from '@/lib/guests/GuestMachine';
 import { useI18n } from '@/lib/i18n';
 import { clampPercent, isExtensionQuotaProviderId, resolveUsageTone } from '@/lib/quota';
 import { UsageProviderCards } from '@/components/usage/UsageProviderCards';
@@ -11,10 +12,12 @@ import { useUsageProviderGroups, type UsageProviderGroup } from '@/components/us
 import { cn } from '@/lib/utils';
 import { findLatestContextFill } from '@/stores/utils/tokenUtils';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaScope, useQuotaStore } from '@/stores/useQuotaStore';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionMessages } from '@/sync/sync-context';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { MOBILE_HEADER_BUTTON_CLASS } from '@/components/ui/mobileHeader';
 
 const TABLET_METADATA_POPOVER_WIDTH = 380;
@@ -112,8 +115,9 @@ const SessionMetadataOverlay: React.FC<{
   usageGroups: UsageProviderGroup[];
   usageDisplayMode: 'usage' | 'remaining';
   isUsageLoading: boolean;
+  isUsageStale: boolean;
   timeFormatPreference: TimeFormatPreference;
-}> = ({ open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, timeFormatPreference }) => {
+}> = ({ open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, isUsageStale, timeFormatPreference }) => {
   const { t } = useI18n();
   const panelRef = React.useRef<HTMLDivElement>(null);
   const [shouldRender, setShouldRender] = React.useState(open);
@@ -203,7 +207,7 @@ const SessionMetadataOverlay: React.FC<{
         role="dialog"
         aria-label={t('mobile.header.openMetadataAria')}
         className={cn(
-          'oc-surface-elevated overflow-y-auto overscroll-contain rounded-[20px] border border-edge bg-surface-elevated p-2 shadow-[0_4px_12px_rgb(0_0_0_/_0.08)] will-change-transform',
+          'oc-glass-popover oc-glass-floating overflow-y-auto overscroll-contain rounded-xl p-2 will-change-transform',
           isPopover ? 'absolute origin-top-left' : 'mx-3 mt-2',
           isExiting ? 'pointer-events-none' : 'pointer-events-auto',
         )}
@@ -219,6 +223,7 @@ const SessionMetadataOverlay: React.FC<{
             : null),
         }}
       >
+        <GlassRedrawGuard />
         <div className="space-y-1">
           {contextDisplay ? (
             <MetadataRow
@@ -245,6 +250,7 @@ const SessionMetadataOverlay: React.FC<{
             groups={usageGroups}
             displayMode={usageDisplayMode}
             isLoading={isUsageLoading}
+            stale={isUsageStale}
             timeFormatPreference={timeFormatPreference}
           />
         </div>
@@ -258,6 +264,10 @@ const SessionMetadataOverlay: React.FC<{
           from { opacity: 1; transform: translateY(0) scale(1); }
           to { opacity: 0; transform: translateY(-6px) scale(0.985); }
         }
+        @media (prefers-reduced-motion: reduce) {
+          @keyframes session-metadata-in { from { opacity: 0; } to { opacity: 1; } }
+          @keyframes session-metadata-out { from { opacity: 1; } to { opacity: 0; } }
+        }
       `}</style>
     </div>
   );
@@ -267,8 +277,9 @@ const MobileUsageLimits: React.FC<{
   groups: UsageProviderGroup[];
   displayMode: 'usage' | 'remaining';
   isLoading: boolean;
+  stale: boolean;
   timeFormatPreference: TimeFormatPreference;
-}> = ({ groups, displayMode, isLoading, timeFormatPreference }) => {
+}> = ({ groups, displayMode, isLoading, stale, timeFormatPreference }) => {
   const { t } = useI18n();
   const modeLabel = displayMode === 'remaining' ? t('header.services.remaining') : t('header.services.used');
 
@@ -293,7 +304,7 @@ const MobileUsageLimits: React.FC<{
         </span>
         <span className="inline-flex min-w-0 flex-1 items-center justify-end gap-1.5 typography-ui-label text-muted-foreground">
           {isLoading ? <Icon name="refresh" className="size-3.5 animate-spin" /> : null}
-          <span className="truncate">{modeLabel}</span>
+          <span className="truncate">{stale ? t('header.services.lastKnown') : modeLabel}</span>
         </span>
       </div>
 
@@ -333,12 +344,14 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
       [currentSessionId],
     ),
   );
-  const isQuotaLoading = useQuotaStore((state) => state.isLoading);
+  const quotaMachine = nodeIdOfLocation(effectiveDirectory);
+  const isQuotaLoading = useQuotaScope(quotaMachine, (scope) => scope.isLoading);
+  const isQuotaStale = useQuotaScope(quotaMachine, (scope) => scope.unavailable !== null);
   const quotaDisplayMode = useQuotaStore((state) => state.displayMode);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(quotaMachine);
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
 
-  useQuotaAutoRefresh(open);
+  useQuotaAutoRefresh(open, false, quotaMachine);
 
 
   React.useEffect(() => {
@@ -389,7 +402,7 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
     };
   }, [contextFill, contextLimit, isNewSessionDraftOpen]);
 
-  const usageGroups = useUsageProviderGroups();
+  const usageGroups = useUsageProviderGroups(quotaMachine);
 
   React.useEffect(() => {
     if (!open || usageGroups.length === 0) return;
@@ -413,16 +426,19 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
             : contextDisplay?.state === 'compacted' ? null : 0}
         />
       </button>
-      <SessionMetadataOverlay
-        open={open}
-        onClose={() => onOpenChange(false)}
-        anchorRef={metadataTriggerRef}
-        contextDisplay={contextDisplay}
-        usageGroups={usageGroups}
-        usageDisplayMode={quotaDisplayMode}
-        isUsageLoading={isQuotaLoading}
-        timeFormatPreference={timeFormatPreference}
-      />
+      <GuestMachine nodeId={quotaMachine}>
+        <SessionMetadataOverlay
+          open={open}
+          onClose={() => onOpenChange(false)}
+          anchorRef={metadataTriggerRef}
+          contextDisplay={contextDisplay}
+          usageGroups={usageGroups}
+          usageDisplayMode={quotaDisplayMode}
+          isUsageLoading={isQuotaLoading}
+          isUsageStale={isQuotaStale}
+          timeFormatPreference={timeFormatPreference}
+        />
+      </GuestMachine>
     </>
   );
 });

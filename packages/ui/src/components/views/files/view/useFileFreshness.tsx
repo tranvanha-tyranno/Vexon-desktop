@@ -6,6 +6,8 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { subscribeToFileContentInvalidation } from '@/lib/fileContentInvalidation';
 import { isFilePathMoveInFlight } from '@/lib/filePathMoves';
 import { isFileMissingError } from '@/lib/api/files-errors';
+import { type FileTextEncoding } from '@/lib/api/types';
+import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 import { watchFileOnScreen } from '@/lib/watchedFiles';
 import { normalizePath } from './fileViewPaths';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
@@ -15,22 +17,23 @@ import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
 import { useI18n } from '@/lib/i18n';
 
-const MAX_CONTENT_POLL_BYTES = 200_000;
+const LARGE_CONTENT_BYTES = 200_000;
 const WATCHED_FILE_POLL_MS = 30_000;
 
-export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible }: {
+export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible, keepsPdfPreview }: {
   diagram: Pick<ReturnType<typeof useFileDiagram>, 'diagramSavedXmlRef' | 'diagramXmlRef'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'setDraftContent'>;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'activeFileLoadIdRef' | 'contentDetectedBinary' | 'failedFilePath' | 'lastLoadedFileContentRef' | 'lastLoadedFileRevisionRef' | 'lastLoadedFileStatRef' | 'loadedFilePath' | 'loadingFilePathRef' | 'missingSeenPathRef' | 'pendingPathMoveRef' | 'setDesktopImageSrc' | 'setFailedFilePath' | 'setFileContent' | 'setFileContentRevision' | 'setFileError' | 'setLoadedFilePath'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'activeFileLoadIdRef' | 'contentDetectedBinary' | 'failedFilePath' | 'lastLoadedFileContentRef' | 'lastLoadedFileRevisionRef' | 'lastLoadedFileStatRef' | 'loadedFilePath' | 'loadingFilePathRef' | 'missingSeenPathRef' | 'pendingPathMoveRef' | 'setDesktopImageSrc' | 'setFailedFilePath' | 'setFileContent' | 'setFileContentRevision' | 'setFileError' | 'setLoadedFileEncoding' | 'setLoadedFilePath'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'applyLoadedTextContent' | 'isDirty' | 'readFile' | 'readFileStat'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'fileScopeRef' | 'root'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile'>;
   t: ReturnType<typeof useI18n>['t'];
   visible: boolean;
+  keepsPdfPreview: boolean;
 }) {
   const { diagramSavedXmlRef, diagramXmlRef } = diagram;
   const { setDraftContent } = draft;
-  const { activeFileLoadIdRef, contentDetectedBinary, failedFilePath, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFilePath, loadingFilePathRef, missingSeenPathRef, pendingPathMoveRef, setDesktopImageSrc, setFailedFilePath, setFileContent, setFileContentRevision, setFileError, setLoadedFilePath } = fileDocument;
+  const { activeFileLoadIdRef, contentDetectedBinary, failedFilePath, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFilePath, loadingFilePathRef, missingSeenPathRef, pendingPathMoveRef, setDesktopImageSrc, setFailedFilePath, setFileContent, setFileContentRevision, setFileError, setLoadedFileEncoding, setLoadedFilePath } = fileDocument;
   const { applyLoadedTextContent, isDirty, readFile, readFileStat } = fileSaving;
   const { fileScopeRef, root } = scope;
   const { selectedFile } = tabs;
@@ -74,9 +77,17 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
     const hasUnsavedChanges = () => isDirtyRef.current || (
       isDrawioFile(selectedPath) && diagramXmlRef.current !== diagramSavedXmlRef.current
     );
+    let readEncoding: FileTextEncoding | undefined;
+    let readFailed = false;
     const contentPoller = !isBinaryFile(selectedPath) && !isImageFile(selectedPath) && !contentDetectedBinary
       ? createFileContentPoller({
-          readContent: () => readFile(selectedPath, { fresh: true }),
+          readContent: async () => {
+            readFailed = true;
+            const text = await readFile(selectedPath, { fresh: true });
+            readFailed = false;
+            readEncoding = text.encoding;
+            return text.content;
+          },
           getLoadedContent: () => lastLoadedFileContentRef.current,
           getLoadedRevision: () => lastLoadedFileRevisionRef.current,
           isDirty: hasUnsavedChanges,
@@ -87,6 +98,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
               return;
             }
             applyLoadedTextContent(content);
+            setLoadedFileEncoding(readEncoding);
           },
         })
       : null;
@@ -111,6 +123,12 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
           }
 
           const sawMissing = missingSeenPathRef.current === selectedPath;
+          if (keepsPdfPreview && sawMissing && !showsFailure) {
+            missingSeenPathRef.current = null;
+            lastLoadedFileStatRef.current = latestStat;
+            setFileContentRevision((revision) => revision + 1);
+            return;
+          }
           const step = openFilePollStep({ stat: 'found', showsFailure, sawMissing, hasUnsavedChanges: hasUnsavedChanges(), moving: false });
           if (step === 'reload') {
             lastLoadedFileStatRef.current = null;
@@ -132,15 +150,19 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
             return;
           }
 
-          if (contentPoller && latestStat.size <= MAX_CONTENT_POLL_BYTES) {
+          if (contentPoller && latestStat.size <= MAX_OPEN_FILE_BYTES) {
+            readFailed = false;
             const observed = await contentPoller.poll();
-            if (observed && !cancelled) {
+            if (cancelled) return;
+            if (observed) {
               lastLoadedFileStatRef.current = latestStat;
+              return;
             }
-            return;
+            const showsFailedRead = readFailed && latestStat.size > LARGE_CONTENT_BYTES;
+            if (!showsFailedRead || getRuntimeKey() !== requestRuntime || fileScopeRef.current !== requestScope) return;
           }
 
-          if (isDirtyRef.current) {
+          if (hasUnsavedChanges()) {
             return;
           }
 
@@ -157,6 +179,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
             return;
           }
           missingSeenPathRef.current = selectedPath;
+          if (keepsPdfPreview && lastLoadedFileStatRef.current?.path === selectedPath) return;
           lastLoadedFileStatRef.current = null;
           setFileContent('');
           setDraftContent('');
@@ -191,7 +214,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
       watch?.stop();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [applyLoadedTextContent, contentDetectedBinary, failedFilePath, loadedFilePath, readFile, readFileStat, root, selectedFile?.path, t, visible]);
+  }, [applyLoadedTextContent, contentDetectedBinary, failedFilePath, keepsPdfPreview, loadedFilePath, readFile, readFileStat, root, selectedFile?.path, t, visible]);
   return {
   reloadSelectedFile,
   };

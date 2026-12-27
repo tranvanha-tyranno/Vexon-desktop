@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readManagedCredential } from '../credentials/providers.js';
 import type { ZenmuxCredential } from '../credentials/contracts.js';
@@ -7,7 +8,8 @@ import {
   toNumber,
   formatMoney,
   asObject,
-  asNonEmptyString
+  asNonEmptyString,
+  requestFailureMessage,
 } from '../utils/index.js';
 
 interface ZenmuxFields {
@@ -38,7 +40,7 @@ export const isConfigured = (readCredential = readStoredCredential) => Boolean(g
 
 export const fetchQuota = async ({
   readCredential = readStoredCredential,
-  fetchImpl = fetch
+  fetchImpl = fetchWithOutboundProxy
 }: ZenmuxDependencies = {}) => {
   const apiKey = getPlatformApiKey(readCredential());
 
@@ -107,20 +109,12 @@ export const fetchQuota = async ({
       usage: { windows }
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId,
       providerName,
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed')
+      error: requestFailureMessage(error, timeoutSignal)
     });
   }
 };

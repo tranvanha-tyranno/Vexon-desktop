@@ -15,6 +15,7 @@ import * as jsoncParser from 'jsonc-parser';
 import { readSectionEntry, readMcpEntry } from './config-v2.js';
 import { resolveWorktreeDirectory } from './worktree-directory.js';
 import { writeFileAtomic } from './atomic-write.js';
+import { hasConfigSecrets } from './config-secret-fields.js';
 import type { ParseError, JSONPath, FormattingOptions } from 'jsonc-parser';
 import { isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -47,7 +48,6 @@ interface InvalidJsoncError extends Error {
 
 interface ConfigParseResult {
   config: OpenCodeConfigLayer;
-  value: OpenCodeConfigLayer;
   commentOnly: boolean;
 }
 
@@ -139,7 +139,7 @@ function getConfigPaths(workingDirectory?: string | null) {
   };
 }
 
-function realPathOrResolved(filePath: string) {
+export function realPathOrResolved(filePath: string) {
   try {
     return fs.realpathSync(filePath);
   } catch {
@@ -210,22 +210,18 @@ function parseConfigResult(content: string, filePath: string): ConfigParseResult
   const errors: ParseError[] = [];
   const parsed: JsonValue | undefined = parseJsonc(content, errors, { allowTrailingComma: true });
   if (isCommentOnlyParse(parsed, errors)) {
-    return { config: {}, value: {}, commentOnly: true };
+    return { config: {}, commentOnly: true };
   }
   if (errors.length > 0 || !isPlainObject(parsed)) {
     const error: Error & { code?: string } = new Error(formatJsoncParseError(filePath, errors));
     error.code = INVALID_JSONC;
     throw error;
   }
-  return { config: parsed, value: parsed, commentOnly: false };
-}
-
-function parseConfigObject(content: string, filePath: string) {
-  return parseConfigResult(content, filePath).config;
+  return { config: parsed, commentOnly: false };
 }
 
 function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
-  if (!filePath || !fs.existsSync(filePath)) {
+  if (!filePath) {
     return {};
   }
   try {
@@ -234,12 +230,12 @@ function readConfigFile(filePath?: string | null): OpenCodeConfigLayer {
     if (!normalized) {
       return {};
     }
-    return parseConfigObject(normalized, filePath);
+    return parseConfigResult(normalized, filePath).config;
   } catch (error) {
+    if (isRecord(error) && error.code === 'ENOENT') return {};
     if (isInvalidJsoncError(error)) {
       throw error;
     }
-    console.error(`Failed to read config file: ${filePath}`, error);
     throw new Error('Failed to read OpenCode configuration');
   }
 }
@@ -328,7 +324,7 @@ function readConfig(workingDirectory?: string | null) {
   return readConfigLayers(workingDirectory).mergedConfig;
 }
 
-function getConfigSourcePaths(workingDirectory: string) {
+function getConfigSourcePaths(workingDirectory: string | null) {
   const { userPaths, customPath } = getConfigPaths(workingDirectory);
   return [...userPaths, customPath, ...getFolderConfigPaths(workingDirectory)];
 }
@@ -569,7 +565,7 @@ function buildConfigFileContent(desired: JsonValue, existingRaw: string, existin
   }
 
   const edits: ConfigEdit[] = [];
-  collectConfigEdits(existingParse.value, desired, [], edits);
+  collectConfigEdits(existingParse.config, desired, [], edits);
   if (edits.length === 0) {
     return existingRaw;
   }
@@ -581,7 +577,7 @@ function buildConfigFileContent(desired: JsonValue, existingRaw: string, existin
   return JSON.stringify(desired, null, 2);
 }
 
-function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE) {
+function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE, backup = true) {
   try {
     let existingRaw = '';
     let existingParse = null;
@@ -592,21 +588,22 @@ function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE) {
       }
 
       refuseReadOnlyConfig(filePath);
-      const backupFile = `${filePath}.openchamber.backup`;
-      fs.rmSync(backupFile, { force: true });
-      fs.copyFileSync(filePath, backupFile);
-      console.log(`Created config backup: ${backupFile}`);
+      if (backup && (!existingParse || !hasConfigSecrets(existingParse.config))) {
+        const backupFile = `${filePath}.openchamber.backup`;
+        fs.rmSync(backupFile, { force: true });
+        fs.copyFileSync(filePath, backupFile);
+        console.log(`Created config backup: ${backupFile}`);
+      }
     }
 
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const desired: JsonValue = JSON.parse(JSON.stringify(config));
-    writeFileAtomic(filePath, buildConfigFileContent(desired, existingRaw, existingParse));
+    writeFileAtomic(filePath, buildConfigFileContent(desired, existingRaw, existingParse), { privateFile: hasConfigSecrets(desired) });
     console.log(`Successfully wrote config file: ${filePath}`);
   } catch (error) {
     if (isInvalidJsoncError(error)) {
       throw error;
     }
-    console.error(`Failed to write config file: ${filePath}`, error);
     if (isRecord(error) && error.code === CONFIG_READ_ONLY) {
       throw error;
     }
@@ -614,7 +611,28 @@ function writeConfig(config: OpenCodeConfigLayer, filePath = CONFIG_FILE) {
   }
 }
 
-function refuseReadOnlyConfig(filePath: string) {
+const configChanges = new Set<(file: string, user: boolean) => void>();
+
+export function subscribeConfigChanges(notify: (file: string, user: boolean) => void) {
+  configChanges.add(notify);
+  return () => { configChanges.delete(notify); };
+}
+
+export function patchConfig<Result>(file: string, change: (current: OpenCodeConfigLayer) => {
+  result: Result; patch?: Record<string, JsonValue | undefined>;
+}, user = false) {
+  const current = readConfigFile(file);
+  const { patch, result } = change(current);
+  if (patch) {
+    const next = { ...current, ...patch };
+    const entries = Object.entries(next).filter((entry): entry is [string, JsonValue] => entry[1] !== undefined);
+    writeConfig(Object.fromEntries(entries), file, user);
+    for (const notify of configChanges) notify(file, user);
+  }
+  return result;
+}
+
+export function refuseReadOnlyConfig(filePath: string) {
   try {
     fs.accessSync(filePath, fs.constants.W_OK);
   } catch (error) {
@@ -630,7 +648,7 @@ function getLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
   return layers.layerErrors.find((entry) => entry.path === filePath) || null;
 }
 
-function throwIfLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
+export function throwIfLayerError(layers: OpenCodeConfigLayers, filePath?: string | null) {
   const failed = getLayerError(layers, filePath);
   if (!failed) {
     return;

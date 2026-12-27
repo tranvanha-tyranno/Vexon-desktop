@@ -109,7 +109,7 @@ describe('scanConnectionQr on Android', () => {
 
     const scanResult = await scanConnectionQr();
     expect(scanResult.status).toBe('pairing');
-    expect(startOptions).toEqual({ formats: ['QR_CODE'] });
+    expect(startOptions).toEqual({ formats: ['QR_CODE'], resolution: 2 });
     expect(scanCalls).toBe(0);
     expect(stopCalls).toBe(1);
     expect(removeCalls).toBe(2);

@@ -73,7 +73,11 @@ async function importDictionary(locale: Locale): Promise<I18nDictionary> {
                           ? await import('./messages/he')
                           : locale === 'vi'
                             ? await import('./messages/vi')
-                            : { dict: enDict };
+                            : locale === 'it'
+                              ? await import('./messages/it')
+                              : locale === 'gl'
+                                ? await import('./messages/gl')
+                                : { dict: enDict };
   return mod.dict;
 }
 

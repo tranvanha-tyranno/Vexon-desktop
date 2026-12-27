@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
@@ -150,7 +151,7 @@ export const importCursorCredential = async () => {
 const refreshAccessToken = async (auth: CursorAuthState) => {
   if (!auth.refreshToken) return auth.accessToken;
 
-  const response = await fetch(REFRESH_URL, {
+  const response = await fetchWithOutboundProxy(REFRESH_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -191,7 +192,7 @@ export const validateCursorCredential = async (credential: CursorCredential) => 
 };
 
 const connectPost = async (url: string, accessToken: string, body: { teamId?: string } = {}) => {
-  const response = await fetch(url, {
+  const response = await fetchWithOutboundProxy(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -209,7 +210,7 @@ const connectPost = async (url: string, accessToken: string, body: { teamId?: st
 };
 
 const connectGet = async (url: string, accessToken: string) => {
-  const response = await fetch(url, {
+  const response = await fetchWithOutboundProxy(url, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json'
@@ -292,14 +293,14 @@ const buildWindows = (usage: CursorJson, plan: CursorJson) => {
 const AUTH_USAGE_METADATA_KEYS = new Set(['startOfMonth']);
 
 const pickRequestUsage = (authUsage: CursorJson) => {
-  let best: { used: number; limit: number; bucket: string } | null = null;
+  let best: { used: number; limit: number } | null = null;
   for (const key of Object.keys(authUsage ?? {})) {
     if (AUTH_USAGE_METADATA_KEYS.has(key)) continue;
     const entry = field(authUsage, key);
     const used = toNumber(field(entry, 'numRequests'));
     const limit = toNumber(field(entry, 'maxRequestUsage'));
     if (used === null || !limit) continue;
-    if (!best || limit > best.limit) best = { used, limit, bucket: key };
+    if (!best || limit > best.limit) best = { used, limit };
   }
   return best;
 };

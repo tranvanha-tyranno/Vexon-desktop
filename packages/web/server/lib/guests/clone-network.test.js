@@ -1,12 +1,25 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { syncBuiltinESMExports } from 'node:module';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { cloneGitRepository, isGitAuthFailure, runGit, runGitNetwork } from './clone.js';
 import { checkGuestUpdate } from './updates.js';
+
+// Git identity profiles live in the data dir, with a legacy copy under the
+// home directory: point both at a throwaway folder so the tests never write
+// into the real ~/.config/openchamber.
+const isolatedHome = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-clone-network-home-'));
+const savedEnv = { HOME: process.env.HOME, OPENCHAMBER_DATA_DIR: process.env.OPENCHAMBER_DATA_DIR };
+process.env.HOME = isolatedHome;
+process.env.OPENCHAMBER_DATA_DIR = path.join(isolatedHome, 'data');
+afterAll(() => {
+  for (const [name, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  fs.rmSync(isolatedHome, { recursive: true, force: true });
+});
 
 const dirs = [];
 afterEach(() => {
@@ -88,10 +101,9 @@ setInterval(() => {}, 1000);
       if (signal === 'SIGKILL') child.emit('close', null);
       return true;
     });
-    const spawn = vi.spyOn(childProcess, 'spawn').mockReturnValueOnce(child);
-    syncBuiltinESMExports();
+    const spawnImpl = vi.fn(() => child);
     try {
-      const pending = runGit(['fetch'], { timeoutMs: 1000 });
+      const pending = runGit(['fetch'], { timeoutMs: 1000, spawnImpl });
       await vi.advanceTimersByTimeAsync(1000);
       expect(child.kill.mock.calls).toEqual([['SIGTERM']]);
       await vi.advanceTimersByTimeAsync(2999);
@@ -99,9 +111,8 @@ setInterval(() => {}, 1000);
       await vi.advanceTimersByTimeAsync(1);
       expect(child.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
       expect(await pending).toEqual({ ok: false, stderr: '' });
+      expect(spawnImpl).toHaveBeenCalledTimes(1);
     } finally {
-      spawn.mockRestore();
-      syncBuiltinESMExports();
       vi.useRealTimers();
     }
   });

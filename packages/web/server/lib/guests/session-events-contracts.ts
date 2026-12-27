@@ -1,3 +1,4 @@
+import type { SessionActivityOptions } from '../opencode/session-activity.js';
 import type {
   GuestSessionEventType,
   GuestSessionEventContent,
@@ -17,6 +18,7 @@ export type SessionEventSubscriber = GuestRecord & {
 };
 
 export interface SessionEventsOptions {
+  knownWalkLink?: SessionActivityOptions['knownWalkLink'];
   listGuests: () => Promise<GuestRecord[]>;
   proxyServiceRequest: (params: Omit<GuestServiceRequest, 'service'> & { service: GuestRecord['service']; responseMax: number }) => Promise<{ status: number; body: string }>;
   persistPath: string;
@@ -25,7 +27,6 @@ export interface SessionEventsOptions {
   fetchImpl?: typeof fetch;
   fetchLastAssistantMessageText: (sessionId: string, messageId: string | undefined, maxLength: number) => Promise<string>;
   readSessionMetadata?: ((sessionId: string | null) => StoredMetadata | Promise<StoredMetadata>) | null;
-  isSessionAutoAccepting?: (sessionId: string, directory: string | null, requestId: string) => Promise<boolean> | boolean;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   now?: () => number;
   timers?: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'>;

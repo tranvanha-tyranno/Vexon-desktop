@@ -27,6 +27,20 @@ describe('session event router', () => {
     expect(stored?.tokens?.input).toBe(1);
   });
 
+  test('a step of a running turn runs no subscriber of the list, and the list still knows it changed', () => {
+    const store = useGlobalSessionsStore;
+    store.getState().upsertSession(session('ses-step', '/kept'));
+    const revision = store.getState().mutationRevision;
+    let publications = 0;
+    const stop = store.subscribe(() => { publications += 1; });
+    applySessionEventsToGlobalSessions([patched('ses-step', { cost: 5, time: { updated: 2 } })]);
+    stop();
+    expect(publications).toBe(0);
+    expect(store.getState().mutationRevisionBySessionId.get('ses-step')).toBeGreaterThan(revision);
+    store.getState().upsertSession(session('ses-other', '/kept'));
+    expect(store.getState().mutationRevision).toBe(revision + 2);
+  });
+
   test('usage patches that advance the updated timestamp survive their coalesced flush', () => {
     useGlobalSessionsStore.getState().upsertSession(session('ses-stream', '/kept'));
     applySessionEventsToGlobalSessions([
@@ -48,5 +62,29 @@ describe('session event router', () => {
     const stored = useGlobalSessionsStore.getState().entityById.get('ses-title');
     expect(stored?.title).toBe('renamed');
     expect(stored?.cost).toBe(5);
+  });
+
+  test('an assistant message backfills missing agent and model on a held global session', () => {
+    useGlobalSessionsStore.getState().upsertSession(session('ses-worker', '/wt'));
+    applySessionEventsToGlobalSessions([
+      {
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'msg_1',
+            sessionID: 'ses-worker',
+            role: 'assistant',
+            time: { created: 2 },
+            agent: 'build',
+            providerID: 'openai',
+            modelID: 'gpt-5',
+            variant: 'high',
+          },
+        },
+      },
+    ]);
+    const stored = useGlobalSessionsStore.getState().entityById.get('ses-worker');
+    expect(stored?.agent).toBe('build');
+    expect(stored?.model).toEqual({ providerID: 'openai', id: 'gpt-5', variant: 'high' });
   });
 });

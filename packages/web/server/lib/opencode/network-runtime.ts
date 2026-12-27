@@ -1,8 +1,64 @@
 import { readOpenCodeInfo, isSupportedOpenCodeVersion } from './compatibility.js';
+import net from 'node:net';
 import type { OpenCodeLifecycleState } from './lifecycle.js';
+import { isString } from '../shared/object-guards.js';
+
+export const resolveManagedOpenCodePort = async (requestedPort: number, hostname = '127.0.0.1') => {
+  if (Number.isFinite(requestedPort) && requestedPort > 0) return requestedPort;
+
+  return new Promise<number>((resolve, reject) => {
+    const server = net.createServer();
+    const cleanup = () => {
+      server.removeAllListeners('error');
+      server.removeAllListeners('listening');
+    };
+    server.once('error', (error) => {
+      cleanup();
+      reject(error);
+    });
+    server.once('listening', () => {
+      const address = server.address();
+      const port = address && !isString(address) ? address.port : 0;
+      server.close(() => {
+        cleanup();
+        if (port > 0) {
+          resolve(port);
+          return;
+        }
+        reject(new Error('Failed to allocate OpenCode port'));
+      });
+    });
+    server.listen(0, hostname);
+  });
+};
+
+export const waitForManagedPortRelease = (port: number | null, timeoutMs: number, hostname: string) => {
+  if (!port) return Promise.resolve(true);
+  const host = !hostname || hostname === '0.0.0.0' || hostname === '::' || hostname === '[::]' ? '127.0.0.1' : hostname;
+  const deadline = Date.now() + timeoutMs;
+  return new Promise<boolean>((resolve) => {
+    const attempt = () => {
+      const socket = net.connect({ port, host });
+      let settled = false;
+      const finish = (released: boolean) => {
+        if (settled) return;
+        settled = true;
+        socket.removeAllListeners();
+        socket.destroy();
+        if (released || Date.now() >= deadline) resolve(released);
+        else setTimeout(attempt, 150);
+      };
+      socket.once('connect', () => finish(false));
+      socket.once('timeout', () => finish(true));
+      socket.once('error', (error: NodeJS.ErrnoException) => finish(error.code === 'ECONNREFUSED' || error.code === 'EHOSTUNREACH'));
+      socket.setTimeout(500);
+    };
+    attempt();
+  });
+};
 
 export interface OpenCodeNetworkDependencies {
-  state: Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl' | 'openCodeApiPrefix' | 'openCodeApiPrefixDetected' | 'openCodeApiDetectionTimer'>;
+  state: Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl'>;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   configuredOpenCodeHostname?: string | undefined;
 }
@@ -80,15 +136,6 @@ export const createOpenCodeNetworkRuntime = (deps: OpenCodeNetworkDependencies) 
     return false;
   };
 
-  const setDetectedOpenCodeApiPrefix = () => {
-    state.openCodeApiPrefix = '';
-    state.openCodeApiPrefixDetected = true;
-    if (state.openCodeApiDetectionTimer) {
-      clearTimeout(state.openCodeApiDetectionTimer);
-      state.openCodeApiDetectionTimer = null;
-    }
-  };
-
   const buildOpenCodeUrl = (path: string, prefixOverride?: string | null) => {
     if (!state.openCodePort) {
       throw new Error('OpenCode port is not available');
@@ -100,24 +147,9 @@ export const createOpenCodeNetworkRuntime = (deps: OpenCodeNetworkDependencies) 
     return `${base}${fullPath}`;
   };
 
-  const detectOpenCodeApiPrefix = () => {
-    state.openCodeApiPrefixDetected = true;
-    state.openCodeApiPrefix = '';
-    return true;
-  };
-
-  const ensureOpenCodeApiPrefix = () => detectOpenCodeApiPrefix();
-
-  const scheduleOpenCodeApiDetection = () => {
-    return;
-  };
-
   return {
     waitForReady,
     normalizeApiPrefix,
-    setDetectedOpenCodeApiPrefix,
     buildOpenCodeUrl,
-    ensureOpenCodeApiPrefix,
-    scheduleOpenCodeApiDetection,
   };
 };

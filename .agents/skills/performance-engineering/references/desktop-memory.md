@@ -6,7 +6,7 @@ Sections: *Read the processes*, *The figure follows the peak*, *What the JS heap
 
 ## Read the processes
 
-Start the installed app with `open -a OpenChamber --args --remote-debugging-port=9339 --inspect=127.0.0.1:9229`: the window answers CDP on the first port, the main process (Node, with the server in it) on the second.
+Inspect existing processes for footprint. For a heap trace use the [packaged launch in desktop-shell](../../desktop-shell/SKILL.md#validation). Its example uses port 9339 for window CDP and 9229 for the main process inspector. `open -a OpenChamber` can reuse the running app. The temporary profile example runs the server in process, which changes heap attribution. For the default packaged setup include the separate server and attribute its heap separately, as described in `packages/electron/server-service/DOCUMENTATION.md`.
 
 - `footprint -p <pid>` is the figure Activity Monitor shows. `ps` RSS understates it several times.
 - In `footprint`, `App-Specific Tag 16` is V8 plus Blink's GC heap (Oilpan), `Tag 14` is PartitionAlloc (malloc, strings, vectors), and in the GPU helper `IOSurface` is tiles and compositor buffers.
@@ -14,7 +14,7 @@ Start the installed app with `open -a OpenChamber --args --remote-debugging-port
 - A memory-infra dump (`Tracing.requestMemoryDump`, category `disabled-by-default-memory-infra`, on the browser target) names the rest: `v8/main/heap/*` per space, `blink_gc`, `malloc`, `gpu/shared_images/*` with each surface's size and usage.
 - `Runtime.getHeapUsage` (window) and `process.memoryUsage()` (main, through the inspector) give the live heap without a snapshot.
 
-Never send `Memory.forciblyPurgeJavaScriptMemory` to the window: it destroys the page's JS context and the window needs a reload.
+`Memory.forciblyPurgeJavaScriptMemory` destroys the page's JS context and forces a reload. Use it in your own disposable window where losing page state is acceptable. Keep it away from live sessions and other people's windows.
 
 ## The figure follows the peak
 
@@ -33,7 +33,7 @@ How long the grown heap sits untouched matters as much as its size. A per-second
 Group a heap snapshot by constructor together with its property names, and strings by the property that references them. Dominator trees attribute almost nothing here, because module scopes own everything.
 
 - **zod schemas.** The app builds about 10,000 schemas in each process. The zod release in use keeps methods on the prototype (about 1.2 KB a schema); one release earlier each schema carried a hundred closures of its own, 11 KB, which was 30 to 60 MB per process. `packages/ui/src/lib/zodContract.test.ts` fails if a bump brings that back. The bump carries `bun-patches/zod@*.patch`: zod 4.4 and later reject an absent object key whose schema accepts `undefined` (`z.unknown()`, `z.undefined()`, a union with it), the app's schemas were written against the earlier rule, and the patch keeps it. Carry the patch over on the next bump, or add `.optional()` to every such field and drop it.
-- **Per-session fields in the session list.** Every field of every session is parsed and kept in the window, and re-serialized in the main process on each list request. `sanitizeSessionListItem` (`packages/web/server/lib/opencode/proxy.js`) is the gate, including keys retired from `metadata.openchamber` that old sessions still store.
+- **Per-session fields in the session list.** Every field of every session is parsed and kept in the window, and re-serialized in the main process on each list request. `sanitizeSessionListItem` (`packages/web/server/lib/opencode/proxy.ts`) is the gate, including keys retired from `metadata.openchamber` that old sessions still store.
 - **Script text.** The main process loads about 1,600 scripts and keeps their sources, about 17 M characters. A file with one character above U+00FF is held at two bytes per character. `build:server` and `bundle-main.mjs` rewrite such characters as escapes (`packages/web/scripts/one-byte-source.mjs`; `packages/web/DOCUMENTATION.md`, *Why the emitted server is rewritten to one byte per character*), which took about 2.5 MB off. Packages in `node_modules` are not rewritten: zod, luxon and the SDK still hold about 1.2 MB of two-byte text.
 - **Catalogs and clients loaded for rare use.** The models.dev catalog was kept whole (14 MB of heap with its projection) until only the projection's JSON text was cached (4 MB). `@gitbeaker/rest` built 3 MB of resource classes at startup for every user until it loaded on first use. Look for these by grouping objects by their property names: thousands of objects with the same keys are a catalog someone keeps.
 - **Two copies of one package.** A CommonJS dependency that `require`s a package the server `import`s loads that package's CommonJS build next to its ES module build (luxon through cron-parser, 0.7 MB), and a package bundled into `main.mjs` that the server also imports is held twice (zod). Check the loaded script URLs (`Debugger.scriptParsed` on the main process) for the same package under two paths.
@@ -81,11 +81,12 @@ List layers with `LayerTree.enable` and `LayerTree.compositingReasons`; the laye
 
 ## Measuring a change
 
-- Compare builds on the installed app with the same script each time: quit, launch, wait 60 s, run the workload, wait 120 s, then read `footprint` of the three processes, `phys_footprint_peak` and CPU time. Startup alone varies by 30 to 50 MB between launches because of the compressed pages, so run each side at least twice.
+- For comparison with the reference runs, use the same packaged launch protocol on each side. Restart the test instance, wait 60 s, run the workload, wait 120 s, then read `footprint` for all relevant processes, `phys_footprint_peak` and CPU time. Startup alone varies by 30 to 50 MB between launches because of the compressed pages, so run each side at least twice.
 - The footprint of the main process depends on what the rest of the machine does in the minute after launch: a type-check or build running meanwhile added 60 to 90 MB to one launch. Interleave the two builds, run nothing else heavy during a launch, and read figures that do not depend on it next to the footprint: `process.memoryUsage()` and `v8.getHeapSpaceStatistics()` through the inspector, and the `malloc/allocated_objects` size of the browser process in a memory-infra dump (`Tracing.requestMemoryDump` on the browser target, matched by process id). Those repeat within 1 MB between launches.
 - A scale stand for the main process: seed a home with `scripts/perf/seed-session-list.mjs`, launch the packaged build on it once for a few minutes so message search finishes its first index, and copy that home as the seed for every launch. Without the index each launch backfills every session, which is a first-launch cost, not the daily one. Keep the Electron user data directory between launches of one build, or every launch runs without its compile cache.
-- A workload of real clicks on sidebar rows (`Input.dispatchMouseEvent`) exercises session switching. For an agent turn, create a session on a cheap model with the `plan` agent through the managed OpenCode (`POST /api/session`, then `/api/session/:id/prompt`), open it in the window, and wait for the `idle` message.
+- A workload of real clicks on sidebar rows (`Input.dispatchMouseEvent`) exercises session switching. For an agent turn, create a session on a fixture provider or the requested model or a global test default with the `plan` agent through the managed OpenCode (`POST /api/session`, then `/api/session/:id/prompt`), open it in the window, and wait for the `idle` message.
 - When matching processes with `ps`, anchor on the executable path at the start of the command: a shell whose command line quotes the app's path matches a loose pattern and reads as a 2 MB process.
+- In a Node server-only comparison, set skip-start with an explicit loopback fixture `OPENCODE_PORT`. Run every launch in its own process group, track detached children by a unique run marker, and verify the process table is clean before the next launch. A stray OpenCode process can change memory pressure and invalidate the series.
 - Startup allocations of the main process: launch with `--inspect-brk=127.0.0.1:9229`, start `HeapProfiler.startSampling` with both `includeObjectsCollectedBy*GC` flags, then `Runtime.runIfWaitingForDebugger`.
 
 ## Reference figures
@@ -141,3 +142,31 @@ The main process alone, measured later in November 2026 on packaged builds in an
 | Message search worker without zod | 3.2 MB of worker heap |
 | No source map support inside the asar | about 1 MB of heap and 1 MB of `malloc` |
 
+### Desktop server bundling, second round
+
+Six interleaved launches of the packaged ARM64 app on an M5 Mac, two per
+variant, with 5,652 synthetic sessions and a warm search index. Each launch
+settled for 60 seconds, ran the same 20-tool fixture turn, then settled for
+120 seconds. The table contains main-process medians.
+
+| Metric | Original | Compaction only | Split bundles and compaction |
+|---|---:|---:|---:|
+| Peak startup footprint (MiB) | 290.4 | 275.4 | 250.5 |
+| Footprint at 60 seconds (MiB) | 136.2 | 141.1 | 128.6 |
+| Footprint after the turn, 120 seconds and GC (MiB) | 133.3 | 131.7 | 124.2 |
+| RSS after the turn, 120 seconds and GC (MiB) | 345.1 | 343.0 | 331.5 |
+| Startup CPU to OpenCode readiness (ms) | 1,361 | 1,446 | 1,376 |
+
+Both split launches had a lower startup peak than either original launch
+(247.7 to 253.2 vs. 287.2 to 293.7 MiB). The startup CPU gain seen in Node
+did not carry over to the packaged app. In the Node heap snapshots, split
+bundles and compaction cut the total loaded script count from 1,528 to 802
+and the server's own count from 815 to 124.
+
+One large bundle lost on process memory in the clean Linux Node runs: median
+peak RSS rose from 220.0 to 237.4 MiB despite a smaller JS heap. The ASCII-only
+monolith brought the peak back to 228.7 MiB, still above baseline. For split
+bundles, a separate printer-only experiment left 68 non-ASCII characters in
+the main chunk, mostly in regex literals, so it remained wide. The shipped
+build keeps modules with observable non-ASCII regex or tagged-template text
+out of the large chunks and uses the ASCII printer on the rest.

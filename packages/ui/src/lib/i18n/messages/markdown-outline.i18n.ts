@@ -96,4 +96,16 @@ export const markdownOutlineI18n = {
     "filesView.preview.outline.noHeadings": "Tài liệu này không có tiêu đề",
     "filesView.preview.outline.noMatches": "Không có tiêu đề phù hợp",
   },
+  it: {
+    'filesView.preview.outline.label': 'Struttura',
+    'filesView.preview.outline.placeholder': 'Vai alla sezione…',
+    'filesView.preview.outline.noHeadings': 'Nessuna intestazione in questo documento',
+    'filesView.preview.outline.noMatches': 'Nessuna intestazione corrispondente',
+  },
+  gl: {
+    "filesView.preview.outline.label": "Índice",
+    "filesView.preview.outline.placeholder": "Ir á cabeceira…",
+    "filesView.preview.outline.noHeadings": "Non hai cabeceiras neste documento",
+    "filesView.preview.outline.noMatches": "Non hai cabeceiras coincidentes",
+  },
 };

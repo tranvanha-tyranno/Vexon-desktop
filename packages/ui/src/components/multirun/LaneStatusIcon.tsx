@@ -7,9 +7,9 @@ import { LANE_STATUS_LABEL_KEYS, type LaneStatus } from '@/lib/multirun/laneStat
 import { cn } from '@/lib/utils';
 
 const STATUS_ICON = {
-  permission: { name: 'shield', className: 'text-destructive' },
-  question: { name: 'question', className: 'text-status-info' },
-  working: { name: 'loader-4', className: 'text-[var(--status-warning)]' },
+  permission: { name: 'shield', className: 'text-status-warning' },
+  question: { name: 'question', className: 'text-status-warning' },
+  working: { name: 'loader-4', className: 'text-status-info' },
   failed: { name: 'error-warning', className: 'text-[var(--status-error)]' },
   stopped: { name: 'stop', className: 'text-muted-foreground' },
   notStarted: { name: 'time', className: 'text-muted-foreground' },
@@ -17,15 +17,15 @@ const STATUS_ICON = {
   finished: { name: 'checkbox-circle', className: 'text-muted-foreground' },
 } satisfies Record<LaneStatus, { name: IconName; className: string }>;
 
-export function LaneStatusIcon({ status, className }: { status: LaneStatus; className?: string }): React.ReactNode {
+export function LaneStatusIcon({ status }: { status: LaneStatus }): React.ReactNode {
   const { t } = useI18n();
   const icon = STATUS_ICON[status];
   const label = t(LANE_STATUS_LABEL_KEYS[status]);
   return (
     <span className="inline-flex shrink-0" title={label}>
       {status === 'working'
-        ? <Spinner className={cn('size-3.5', icon.className, className)} aria-label={label} />
-        : <Icon name={icon.name} className={cn('size-3.5', icon.className, className)} aria-label={label} />}
+        ? <Spinner className={cn('size-3.5', icon.className)} aria-label={label} />
+        : <Icon name={icon.name} className={cn('size-3.5', icon.className)} aria-label={label} />}
     </span>
   );
 }

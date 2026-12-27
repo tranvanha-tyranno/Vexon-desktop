@@ -19,6 +19,8 @@ for (const [key, value] of Object.entries({
   localStorage: browser.localStorage,
   Element: browser.Element,
   HTMLElement: browser.HTMLElement,
+  Node: browser.Node,
+  MutationObserver: browser.MutationObserver,
   IS_REACT_ACT_ENVIRONMENT: true,
   // happy-dom has no animation frame; base-ui's Collapsible mounts one per panel.
   requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
@@ -37,6 +39,7 @@ const { usePluginsStore } = await import('@/stores/usePluginsStore');
 const { useSkillsStore } = await import('@/stores/useSkillsStore');
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
+const { toast } = await import('@/components/ui');
 const { IntegrationsCatalogView } = await import('./IntegrationsCatalogView');
 const initialUI = useUIStore.getState();
 const initialMcpConfig = useMcpConfigStore.getState();
@@ -314,6 +317,44 @@ test('a started sign-in survives the server reconnecting as pending', async () =
   }
 });
 
+test('installing an MCP integration neither restarts OpenCode nor reports a failed connection', async () => {
+  // A restart stops every reply that is running, in every session. OpenCode
+  // picks the new server up from the config file a moment later; until then it
+  // answers a connect with "not found", which is not a failure.
+  const created: string[] = [];
+  useMcpConfigStore.setState({
+    createMcp: async (draft) => {
+      created.push(draft.name);
+      return { ok: true };
+    },
+  });
+  useMcpStore.setState({
+    connect: async (name) => {
+      throw new Error(`MCP server not found: ${name}`);
+    },
+  });
+  const errors = spyOn(toast, 'error');
+  const requests = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+  try {
+    await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+    const body = browser.document.body;
+    const card = findClickable([...body.querySelectorAll('main [role="button"]')], 'Redocly');
+    if (!card) throw new Error('Redocly card missing');
+    await act(async () => card.click());
+    const install = [...body.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Install');
+    if (!(install instanceof HTMLElement)) throw new Error('Install button missing');
+    await act(async () => install.click());
+
+    expect(created).toEqual(['redocly']);
+    const urls = requests.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
+    expect(urls.filter((url) => url.includes('/api/config/reload'))).toEqual([]);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    requests.mockRestore();
+    errors.mockRestore();
+  }
+});
+
 test('a same-named skill outside the catalog folder does not count as installed', async () => {
   useSkillsStore.setState({
     skills: [
@@ -352,4 +393,36 @@ test('a detail page opens at its top and going back restores the browse scroll',
   if (!back) throw new Error('Back button missing');
   await act(async () => back.click());
   expect(scroller.scrollTop).toBe(600);
+});
+
+test('uninstalling keeps its progress on the menu that started it after the server leaves the config', async () => {
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => { finish = resolve; });
+  useMcpConfigStore.setState({
+    mcpServers: [{ name: 'redocly', type: 'remote', url: 'https://redocly.com/mcp', scope: 'user' }],
+    deleteMcp: async () => {
+      useMcpConfigStore.setState({ mcpServers: [] });
+      await finished;
+      return { ok: true };
+    },
+  });
+  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  const body = browser.document.body;
+  const button = (name: string) => [...body.querySelectorAll('button')]
+    .find((item) => item.getAttribute('aria-label') === name || item.textContent?.trim() === name);
+  const click = async (element: HappyElement | undefined, name: string) => {
+    if (!(element instanceof HTMLElement)) throw new Error(`${name} missing`);
+    await act(async () => element.click());
+  };
+  await click(findClickable([...body.querySelectorAll('main [role="button"]')], 'Redocly'), 'Redocly card');
+  await click(button('More actions'), 'More');
+  await click(findClickable([...body.querySelectorAll('[role="menuitem"]')], 'Uninstall'), 'Uninstall');
+  await click(button('Remove'), 'Remove');
+
+  expect(button('More actions')?.getAttribute('aria-busy')).toBe('true');
+  expect(button('Install')).toBeUndefined();
+
+  await act(async () => finish());
+  expect(button('More actions')).toBeUndefined();
+  expect(button('Install')?.getAttribute('aria-busy')).toBe('false');
 });

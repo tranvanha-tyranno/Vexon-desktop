@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -8,10 +8,13 @@ import { updateDesktopSettings } from '@/lib/persistence';
 import { providerLogoUploadSupported, removeProviderLogo } from '@/lib/customProviderLogos';
 import { loadIntegrationCatalog } from '@/lib/opencode/integration-catalog';
 import { useUIStore } from '@/stores/useUIStore';
-import { removeProviderFromConfig, type ProviderSources } from './providerSource';
+import { checkMachineProviderRemoval, removeProviderFromConfig, type ProviderSources } from './providerSource';
 import { removeProviderCredentials } from './provider-key-writes';
 import { isVexonProviderId } from './vexon-providers';
 import { useVexonProviderActions } from './useVexonProviderActions';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { writeMachineProviderIcon } from '@/lib/customProviderIcons';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 
 interface ProviderPageActionsProps {
   providerId: string;
@@ -20,6 +23,7 @@ interface ProviderPageActionsProps {
   directory: string | null;
   onEdit: (() => void) | null;
   onDisable: (() => void) | null;
+  toggleLockReason?: string;
   onRemoveSettled: (removed: boolean) => void;
 }
 
@@ -42,7 +46,7 @@ async function clearProviderAppearance(providerId: string) {
 }
 
 export const ProviderPageActions: React.FC<ProviderPageActionsProps> = ({
-  providerId, providerName, removableFrom, directory, onEdit, onDisable, onRemoveSettled,
+  providerId, providerName, removableFrom, directory, onEdit, onDisable, onRemoveSettled, toggleLockReason,
 }) => {
   const { t } = useI18n();
   const { confirm, dialog } = useConfirmDialog();
@@ -51,7 +55,10 @@ export const ProviderPageActions: React.FC<ProviderPageActionsProps> = ({
   const vexon = useVexonProviderActions({ directory, providerId });
 
   const remove = async (sources: ProviderSources) => {
-    const files = [sources.custom, sources.project, sources.user]
+    const current = captureRuntimeInstance();
+    const machine = directory && nodeIdOfLocation(directory);
+    const checkoutOnly = machine && !directory?.endsWith('@settings');
+    const files = (checkoutOnly ? [sources.project] : [sources.custom, sources.project, sources.user])
       .flatMap((source) => (source?.exists && source.path ? [source.path] : []));
     const confirmed = await confirm({
       title: t('settings.providers.remove.confirm.title', { provider: providerName }),
@@ -59,20 +66,32 @@ export const ProviderPageActions: React.FC<ProviderPageActionsProps> = ({
       action: t('settings.providers.remove.confirm.action'),
       destructive: true,
     });
-    if (!confirmed) return;
+    if (!confirmed || !current()) return;
 
     setRemoving(true);
     let removed = false;
     try {
-      const { integrations } = await loadIntegrationCatalog(directory);
-      await removeProviderCredentials(integrations, providerId);
+      if (machine && directory) {
+        await checkMachineProviderRemoval(providerId, directory, t('settings.providers.remove.toast.failed', { provider: providerName }));
+      } else {
+        const { integrations } = await loadIntegrationCatalog(directory);
+        if (!current()) return;
+        await removeProviderCredentials(directory, integrations, providerId);
+      }
+      if (!current()) return;
       removed = await removeProviderFromConfig(
         providerId,
         directory,
         t('settings.providers.remove.toast.failed', { provider: providerName }),
       );
       if (removed) {
-        await clearProviderAppearance(providerId);
+        if (!current()) return;
+        if (machine && directory && !checkoutOnly) {
+          const cleanup = await Promise.allSettled([removeProviderLogo(providerId, directory), writeMachineProviderIcon(directory, providerId, null)]);
+          const labels = [t('settings.providers.page.logo.title'), t('settings.providers.page.custom.field.icon.label')];
+          const failed = labels.filter((_, i) => cleanup[i].status === 'rejected');
+          if (failed.length) throw new Error(`${t('settings.providers.remove.toast.removed', { provider: providerName })}: ${failed.join(', ')}`);
+        } else if (!machine) await clearProviderAppearance(providerId);
         toast.success(t('settings.providers.remove.toast.removed', { provider: providerName }));
       } else {
         toast.error(t('settings.providers.remove.toast.notInConfig', { provider: providerName }));
@@ -129,7 +148,8 @@ export const ProviderPageActions: React.FC<ProviderPageActionsProps> = ({
             variant="outline"
             size="xs"
             className="!font-normal"
-            title={t('settings.providers.disabled.disableHint')}
+            disabled={Boolean(toggleLockReason)}
+            title={toggleLockReason ?? t('settings.providers.disabled.disableHint')}
             onClick={onDisable}
           >
             {t('settings.providers.disabled.disable')}
@@ -141,10 +161,11 @@ export const ProviderPageActions: React.FC<ProviderPageActionsProps> = ({
             size="xs"
             className="!font-normal"
             title={t('settings.providers.remove.hint')}
+            aria-busy={removing}
             disabled={removing}
             onClick={() => void remove(removableFrom)}
           >
-            {t('settings.providers.remove.action')}
+            <ButtonFeedback state={removing ? 'pending' : null}>{t('settings.providers.remove.action')}</ButtonFeedback>
           </Button>
         ) : null}
       </div>

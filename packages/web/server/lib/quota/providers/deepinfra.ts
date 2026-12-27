@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -7,7 +8,8 @@ import {
   buildResult,
   toUsageWindow,
   toNumber,
-  formatMoney
+  formatMoney,
+  requestFailureMessage,
 } from '../utils/index.js';
 
 interface DeepInfraFields {
@@ -15,6 +17,7 @@ interface DeepInfraFields {
   token?: unknown;
   checklist?: unknown;
   stripe_balance?: unknown;
+  recent?: unknown;
 }
 
 const hasFields = (value: unknown): value is DeepInfraFields => value !== null && value !== undefined;
@@ -52,7 +55,7 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials }: 
   const timeoutSignal = AbortSignal.timeout(15_000);
 
   try {
-    const response = await fetch(DEEPINFRA_ME_URL, {
+    const response = await fetchWithOutboundProxy(DEEPINFRA_ME_URL, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -74,10 +77,13 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials }: 
     }
 
     const payload = asFields(await response.json());
-    const rawBalance = asFields(payload?.checklist)?.stripe_balance;
+    const checklist = asFields(payload?.checklist);
+    const rawBalance = checklist?.stripe_balance;
     const stripeBalance = String(rawBalance ?? '').trim() === '' ? null : toNumber(rawBalance);
+    const rawRecent = checklist?.recent;
+    const recent = String(rawRecent ?? '').trim() === '' ? 0 : toNumber(rawRecent);
 
-    if (stripeBalance === null) {
+    if (stripeBalance === null || recent === null) {
       return buildResult({
         providerId,
         providerName,
@@ -87,7 +93,7 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials }: 
       });
     }
 
-    const availableCredits = -stripeBalance;
+    const availableCredits = Math.round(-(stripeBalance + recent) * 100) / 100;
     const symbol = availableCredits < 0 ? '-$' : '$';
     const valueLabel = `${symbol}${formatMoney(Math.abs(availableCredits))}`;
 
@@ -108,20 +114,12 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials }: 
       usage: { windows }
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId,
       providerName,
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed')
+      error: requestFailureMessage(error, timeoutSignal)
     });
   }
 };

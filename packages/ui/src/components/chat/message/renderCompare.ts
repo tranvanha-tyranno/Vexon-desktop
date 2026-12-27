@@ -98,15 +98,6 @@ export const areRenderRelevantPartsEqual = (left: Part[], right: Part[]): boolea
       if (readPartText(leftPart) !== readPartText(rightPart)) {
         return false;
       }
-      const leftShell = (leftPart as { shellAction?: { command?: unknown; output?: unknown; status?: unknown } }).shellAction;
-      const rightShell = (rightPart as { shellAction?: { command?: unknown; output?: unknown; status?: unknown } }).shellAction;
-      if (leftShell || rightShell) {
-        if (leftShell?.command !== rightShell?.command
-          || leftShell?.output !== rightShell?.output
-          || leftShell?.status !== rightShell?.status) {
-          return false;
-        }
-      }
     }
   }
 
@@ -200,6 +191,7 @@ export const areRelevantTurnGroupingContextsEqual = (
   if (left.isFirstAssistantInTurn !== right.isFirstAssistantInTurn) return false;
   if (!areStringListsEqual(left.earlierAssistantText, right.earlierAssistantText)) return false;
   if (left.isLastAssistantInTurn !== right.isLastAssistantInTurn) return false;
+  if (left.footerMovesOn !== right.footerMovesOn) return false;
   if (left.opensAnswerText !== right.opensAnswerText) return false;
   if (left.isLatestTurn !== right.isLatestTurn) return false;
   if (left.isWorking !== right.isWorking) return false;

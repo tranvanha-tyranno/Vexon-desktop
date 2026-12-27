@@ -1,12 +1,11 @@
 import type { ResolvedChangeRequestSource } from '../source-control/provider-contract.js';
-import type { spawn, ChildProcess } from 'node:child_process';
+import type { GitProcess, StartGit } from '../git-process/index.js';
 import type fs from 'node:fs/promises';
 import type path from 'node:path';
 import type { Stats } from 'node:fs';
 import type { createNetworkOperationPlanner } from './network-operation-plan.js';
 import type { createGitCredentialResolver } from './credential-resolver.js';
 import type { createGitCredentialBroker } from './credential-broker.js';
-import type { createNetworkOperationRegistry } from './network-operation-registry.js';
 import type { createGitNetworkOperationStore } from './network-operation-storage.js';
 import type { createSourceControlAuditStore } from '../source-control/audit-storage.js';
 import type { createBindingService } from '../source-control/binding-service.js';
@@ -36,8 +35,8 @@ export type PhaseControls = {
   onCancellationRequested(listener: () => void): () => void;
 };
 export type ExecutionControls = PhaseControls & {
-  attachChild(child: ChildProcess, options?: { allowAfterCancellation?: boolean }): void;
-  detachChild(child: ChildProcess): void;
+  attachChild(child: GitProcess, options?: { allowAfterCancellation?: boolean }): void;
+  detachChild(child: GitProcess): void;
   markTransferStarted(role?: string | undefined): PromiseLike<StoredNetworkSnapshot | RegistrySnapshot | void> | void;
   hasTransferStarted(role?: string): boolean;
   markIntegrationStarted(): PromiseLike<StoredNetworkSnapshot | RegistrySnapshot | void> | void;
@@ -146,7 +145,22 @@ export type CheckoutActionsPlan = Omit<CheckoutTrustInput, 'digest' | 'decision'
   auditRepositoryId: string;
   target: { operation: string };
 };
-export type ExecutionPlan = PlannerInternal | HydrationPlan | ContributorPlan | CheckoutActionsPlan;
+export type CheckoutObjectsPlan = {
+  operationId: string;
+  directory: string;
+  remoteName: string;
+  rawEndpoint: string;
+  endpointFingerprint: string;
+  protocol: string;
+  objectIds: readonly string[];
+  repositoryAuthority: RepositoryAuthority;
+  transportMode: TransportMode;
+  transportRevision: string;
+  credentialId?: string | undefined;
+  confirm: () => Promise<void>;
+  target: { operation: string };
+};
+export type ExecutionPlan = PlannerInternal | HydrationPlan | ContributorPlan | CheckoutActionsPlan | CheckoutObjectsPlan;
 export type TransportPlan = {
   operationId: string;
   directory?: string | undefined;
@@ -214,14 +228,11 @@ export type NetworkOperationsOptions = Omit<PlannerOptions, 'resolveRef' | 'reso
   resolveRemoteFetchMapping?: (directory: string, remote: string, options?: PhaseOptions) => Promise<string>;
   credentialResolver?: ReturnType<typeof createGitCredentialResolver>;
   credentialBroker?: ReturnType<typeof createGitCredentialBroker>;
-  registry?: ReturnType<typeof createNetworkOperationRegistry>;
-  spawnImpl?: typeof spawn;
+  spawnImpl?: StartGit;
   gitBinary?: string;
   inheritedEnv?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   timeoutMs?: number;
-  outputLimitBytes?: number;
-  escalationMs?: number;
   validateGitIdentity?: (id: string) => Promise<{ userName: string; userEmail: string }>;
   resolveGitIdentity?: (id: string) => Promise<{ userName: string; userEmail: string } | null>;
   applyGitIdentity?: (directory: string, id: string) => Promise<void>;
@@ -239,7 +250,7 @@ export type PhaseOptions = { controls?: ExecutionControls | undefined; deadline?
 export type TrustedDirectoriesOptions = {
   gitBinary?: string;
   inheritedEnv?: NodeJS.ProcessEnv;
-  spawnImpl?: typeof spawn;
+  spawnImpl?: StartGit;
   fsImpl?: typeof fs;
   pathImpl?: typeof path;
   tmpdir?: () => string;
