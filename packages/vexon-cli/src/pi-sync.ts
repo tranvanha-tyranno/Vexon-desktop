@@ -24,6 +24,14 @@ const PiProviderEntrySchema = z.object({
   models: z.array(z.object({
     id: z.string(),
     name: z.string().optional(),
+    contextWindow: z.number().optional(),
+    maxTokens: z.number().optional(),
+    cost: z.object({
+      input: z.number().optional(),
+      output: z.number().optional(),
+      cacheRead: z.number().optional(),
+      cacheWrite: z.number().optional(),
+    }).optional(),
   })).optional(),
 });
 
@@ -364,12 +372,20 @@ export function repairVexonAgentFiles(paths: VexonPaths): boolean {
   return repaired;
 }
 
+export interface SyncedModelSummaryItem {
+  id: string;
+  name: string;
+  contextWindow?: number;
+  inputPrice?: number;
+  outputPrice?: number;
+}
+
 export interface SyncedProviderSummaryItem {
   id: string;
   name: string;
   baseUrl: string;
   modelCount: number;
-  models: { id: string; name: string }[];
+  models: SyncedModelSummaryItem[];
 }
 
 export interface SyncedVexonSummary {
@@ -389,7 +405,13 @@ export function readSyncedVexonSummary(paths: VexonPaths): SyncedVexonSummary {
     if (!isVexonProviderId(id)) continue;
     const parsed = PiProviderEntrySchema.safeParse(rawEntry);
     if (!parsed.success) continue;
-    const models = (parsed.data.models ?? []).map((m) => ({ id: m.id, name: m.name ?? m.id }));
+    const models: SyncedModelSummaryItem[] = (parsed.data.models ?? []).map((m) => {
+      const item: SyncedModelSummaryItem = { id: m.id, name: m.name ?? m.id };
+      if (m.contextWindow !== undefined) item.contextWindow = m.contextWindow;
+      if (m.cost?.input !== undefined) item.inputPrice = m.cost.input;
+      if (m.cost?.output !== undefined) item.outputPrice = m.cost.output;
+      return item;
+    });
     modelCount += models.length;
     providers.push({
       id,

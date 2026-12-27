@@ -6,6 +6,8 @@ import {
   buildBaseUrlCandidates,
   discoverAllVexonProviders,
   fetchModels,
+  fetchVexonBalance,
+  formatVexonBalance,
   probeGateway,
   requestOtpCode,
   verifyOtpCode,
@@ -220,5 +222,41 @@ describe('api gateway fallback and discovery', () => {
     const verified = await verifyOtpCode({ email: 'dev@vexonshop.shop', code: '123456', fetchImpl });
     expect(verified.ok).toBe(true);
     if (verified.ok) expect(Object.keys(verified.keys)).toEqual(['codex', 'anthropic']);
+  });
+
+  test('fetchVexonBalance parses direct and envelope payloads and formats balances', async () => {
+    expect(formatVexonBalance({ balance: 14.82, currency: 'USD', unit: 'credit' })).toBe('$14.82');
+    expect(formatVexonBalance({ balance: 0.0042, currency: 'USD', unit: 'credit' })).toBe('$0.0042');
+    expect(formatVexonBalance({ balance: 0, currency: 'USD', unit: 'credit' })).toBe('$0.00');
+    expect(formatVexonBalance({ balance: 250, currency: 'PTS', unit: 'pts' })).toBe('250 pts');
+
+    const directFetch: FetchFn = async () =>
+      new Response(JSON.stringify({
+        balance: 12.5,
+        currency: 'USD',
+        unit: 'credit',
+        updatedAt: '2026-12-28T00:00:00Z',
+        transactions: [{ id: 'tx1', delta: -0.025, model: 'gpt-5-codex', reason: 'chat' }],
+      }), { status: 200 });
+
+    const direct = await fetchVexonBalance({ apiKey: 'sk-vexon-1', fetchImpl: directFetch });
+    expect(direct.ok).toBe(true);
+    if (direct.ok) {
+      expect(direct.baseUrl).toBe('https://api.vexonshop.shop/v1');
+      expect(direct.balance.balance).toBe(12.5);
+      expect(direct.balance.transactions?.[0]?.model).toBe('gpt-5-codex');
+      expect(direct.balance.lastTransaction?.delta).toBe(-0.025);
+    }
+
+    const envelopeFetch: FetchFn = async () =>
+      new Response(JSON.stringify({
+        data: { credits: '7.25', currency: 'USD', unit: 'credit' },
+      }), { status: 200 });
+
+    const envelope = await fetchVexonBalance({ apiKey: 'sk-vexon-1', fetchImpl: envelopeFetch });
+    expect(envelope.ok).toBe(true);
+    if (envelope.ok) {
+      expect(envelope.balance.balance).toBe(7.25);
+    }
   });
 });

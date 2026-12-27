@@ -28,8 +28,9 @@ vexon login                        # Đăng nhập Email + OTP 6 số và đồn
 vexon login --email ban@example.com --code 123456
 vexon login -k sk-vexon-...        # Đăng nhập bằng API key (CI/script)
 vexon sync                         # Làm mới danh sách model và giá từ Vexon Gateway
+vexon balance [--json]             # Xem số dư credit và giao dịch gần đây
 vexon status [--json]              # Xem tài khoản, gateway và số model đã đồng bộ
-vexon models [--json]              # Liệt kê model Vexon đã đồng bộ
+vexon models [--json]              # Liệt kê model Vexon kèm context và giá
 vexon doctor [--offline] [--json]  # Kiểm tra Node, auth, gateway và file agent
 vexon logout                       # Đăng xuất và xóa dữ liệu Vexon trong ~/.vexon
 vexon update [--check]             # Kiểm tra phiên bản mới trên npm
@@ -39,9 +40,13 @@ vexon --help-all                   # Toàn bộ tùy chọn của engine
 
 ## Lệnh bên trong TUI
 
+- `/vexon` (phím tắt `Alt+V`): mở bảng điều khiển Command Palette tương tác.
+- `/vexon-models`: tìm kiếm và đổi model kèm context window & bảng giá `/1M token`.
+- `/vexon-balance` / `/vexon-status`: dashboard tài khoản, số dư, giao dịch gần đây và thống kê phiên (`r` làm mới, `s` đồng bộ model, `m` đổi model).
+- `/vexon-thinking [level]`: đổi nhanh mức thinking (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`).
+- `/vexon-theme [dark|light]`: đổi hoặc bật/tắt giao diện sáng/tối.
 - `/model`: đổi giữa các model Vexon đã đồng bộ (`vexon-codex`, `vexon-anthropic`, `vexon-deepseek`, `vexon-gemini`, `vexon-grok`, `vexon-glm`, `vexon-kimi`).
 - `/resume`: xem và quay lại session cũ.
-- `/vexon-status`: xem email, gateway và số model đang dùng.
 - `/vexon-sync`: đồng bộ lại model và giá từ Vexon Gateway.
 - `/vexon-login`: đổi tài khoản Vexon bằng Email + OTP ngay trong phiên.
 

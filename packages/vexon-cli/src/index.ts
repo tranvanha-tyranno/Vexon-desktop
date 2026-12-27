@@ -33,6 +33,7 @@ const VEXON_COMMANDS = new Set([
   'sync',
   'status',
   'models',
+  'balance',
   'doctor',
   'update',
   'help',
@@ -62,6 +63,9 @@ export async function runCli(argv: readonly string[], deps: RunCliDeps = {}): Pr
   const messages = getMessages(lang);
 
   env.VEXON_CODING_AGENT_DIR = paths.agentDir;
+  if (!env.PI_SKIP_VERSION_CHECK) {
+    env.PI_SKIP_VERSION_CHECK = '1';
+  }
   repairVexonAgentFiles(paths);
 
   const first = argv[0];

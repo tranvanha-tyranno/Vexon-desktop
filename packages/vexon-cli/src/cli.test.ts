@@ -31,6 +31,18 @@ function makeSandbox() {
         headers: { 'content-type': 'application/json' },
       });
     }
+    if (url.endsWith('/account/balance')) {
+      return new Response(JSON.stringify({
+        balance: 18.42,
+        currency: 'USD',
+        unit: 'credit',
+        updatedAt: '2026-12-28T00:00:00Z',
+        transactions: [{ id: 'tx_1', delta: -0.015, model: 'gpt-5', reason: 'completion' }],
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
     return new Response('missing', { status: 404 });
   };
 
@@ -86,6 +98,18 @@ describe('runCli coding agent harness', () => {
     const models = await invoke(['models', '--json']);
     expect(models.code).toBe(EXIT_CODE.OK);
     expect(JSON.parse(models.stdout).modelCount).toBe(2);
+
+    const balanceJson = await invoke(['balance', '--json']);
+    expect(balanceJson.code).toBe(EXIT_CODE.OK);
+    const parsedBalance = JSON.parse(balanceJson.stdout);
+    expect(parsedBalance.ok).toBe(true);
+    expect(parsedBalance.balance).toBe(18.42);
+    expect(parsedBalance.baseUrl).toBe('https://api.vexonshop.shop/v1');
+
+    const balanceText = await invoke(['balance']);
+    expect(balanceText.code).toBe(EXIT_CODE.OK);
+    expect(balanceText.stdout).toContain('$18.42');
+    expect(balanceText.stdout).toContain('Recent Transactions');
 
     const doctor = await invoke(['doctor', '--offline', '--json']);
     expect(doctor.code).toBe(EXIT_CODE.OK);

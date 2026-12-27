@@ -2,6 +2,8 @@ import {
   compareSemver,
   discoverAllVexonProviders,
   fetchLatestNpmVersion,
+  fetchVexonBalance,
+  formatVexonBalance,
   probeGateway,
   registerOtpAccount,
   requestOtpCode,
@@ -13,16 +15,30 @@ import {
   maskApiKey,
   readConfig,
   resetConfig,
+  resolveEffectiveApiKey,
   resolveEffectiveBaseUrl,
   validateApiKey,
   validateBaseUrl,
   writeConfig,
 } from './config.js';
-import { CLI_VERSION, EXIT_CODE, NPM_PACKAGE_NAME, VEXON_KEYS_URL } from './constants.js';
+import { CLI_VERSION, EXIT_CODE, NPM_PACKAGE_NAME, VEXON_DEFAULT_BASE_URL, VEXON_KEYS_URL } from './constants.js';
 import type { Lang, Messages } from './i18n.js';
 import { promptEmailOtpLogin } from './interactive-auth.js';
 import type { VexonPaths } from './paths.js';
 import { clearVexonFromPiAgentDir, readSyncedVexonSummary, syncVexonToPiAgentDir } from './pi-sync.js';
+import {
+  createPalette,
+  formatDelta,
+  formatModelPricing,
+  formatTokens,
+  padEndVisible,
+  renderBox,
+  renderHorizontalRule,
+  shouldUseColor,
+  VEXON_WORDMARK,
+  visibleWidth,
+  type Palette,
+} from './ui.js';
 
 export interface CommandRuntime {
   paths: VexonPaths;
@@ -84,47 +100,91 @@ function emitJson<TPayload>(rt: CommandRuntime, payload: TPayload): void {
   rt.stdout(`${JSON.stringify(payload, null, 2)}\n`);
 }
 
-export function renderVexonHelp(): string {
+function resolveCardWidth(defaultWidth = 74): number {
+  const columns = process.stdout.columns;
+  if (typeof columns === 'number' && columns >= 40) {
+    return Math.min(defaultWidth, columns);
+  }
+  return defaultWidth;
+}
+
+function formatRow(palette: Palette, label: string, value: string, labelWidth = 12): string {
+  return `${palette.dim(padEndVisible(label, labelWidth))}${value}`;
+}
+
+export function renderVexonHelp(useColor = false, width = 84): string {
+  const palette = createPalette(useColor);
+  const safeWidth = Math.max(48, Math.min(84, width));
+  const bannerLines = safeWidth >= 60
+    ? [
+      palette.brand(VEXON_WORDMARK[0] ?? 'VEXON'),
+      palette.brand(VEXON_WORDMARK[1] ?? ''),
+      palette.muted('vexon-cli - Vexon AI coding agent harness for the terminal'),
+      `${palette.dim('Gateway  ')}${palette.accent(VEXON_DEFAULT_BASE_URL)}`,
+    ]
+    : [
+      palette.bold('vexon-cli - Vexon AI coding agent harness for the terminal'),
+      `${palette.dim('Gateway  ')}${palette.accent(VEXON_DEFAULT_BASE_URL)}`,
+    ];
+  const banner = renderBox({
+    title: '◆ VEXON',
+    subtitle: `v${CLI_VERSION}`,
+    lines: bannerLines,
+    width: safeWidth,
+    borderColor: palette.border,
+    titleColor: palette.brand,
+    subtitleColor: palette.dim,
+  });
+
+  const formatEntry = (cmd: string, desc: string, colWidth = 30) =>
+    `  ${palette.accent(padEndVisible(cmd, colWidth))}${palette.muted(desc)}`;
+
   return [
-    `vexon-cli v${CLI_VERSION} - Vexon AI coding agent harness for the terminal`,
+    ...banner,
     '',
-    'USAGE:',
-    '  vexon [options] [@files...] [prompt...]    (alias: vexon-cli)',
+    palette.bold('USAGE'),
+    `  ${palette.accent('vexon')} ${palette.dim('[options] [@files...] [prompt...]')}    ${palette.dim('(alias: vexon-cli)')}`,
     '',
-    'VEXON COMMANDS:',
-    '  vexon                         Launch interactive coding agent (auto Email + OTP login)',
-    '  vexon login                   Sign in with Email + 6-digit OTP and sync models',
-    '  vexon login --email <e>       Send 6-digit OTP to email (add --code <otp> to finish)',
-    '  vexon login -k <key>          Sign in with a Vexon API key (CI/scripts)',
-    '  vexon sync                    Refresh models and pricing from Vexon Gateway',
-    '  vexon status [--json]         Show signed-in account and synced model counts',
-    '  vexon models [--json]         List synced Vexon models',
-    '  vexon doctor [--offline]      Check Node version, auth, gateway, and agent files',
-    '  vexon logout                  Clear Vexon credentials and model entries',
-    '  vexon update [--check]        Check npm registry for newer vexon-cli version',
+    palette.bold('VEXON COMMANDS'),
+    formatEntry('vexon', 'Launch interactive coding agent (auto Email + OTP login)'),
+    formatEntry('vexon login', 'Sign in with Email + 6-digit OTP and sync models'),
+    formatEntry('vexon login --email <e>', 'Send 6-digit OTP to email (add --code <otp> to finish)'),
+    formatEntry('vexon login -k <key>', 'Sign in with a Vexon API key (CI/scripts)'),
+    formatEntry('vexon sync', 'Refresh models and pricing from Vexon Gateway'),
+    formatEntry('vexon balance [--json]', 'Show live Vexon credit balance and transactions'),
+    formatEntry('vexon status [--json]', 'Show signed-in account and synced model counts'),
+    formatEntry('vexon models [--json]', 'List synced Vexon models with context and pricing'),
+    formatEntry('vexon doctor [--offline]', 'Check Node version, auth, gateway, and agent files'),
+    formatEntry('vexon logout', 'Clear Vexon credentials and model entries'),
+    formatEntry('vexon update [--check]', 'Check npm registry for newer vexon-cli version'),
     '',
-    'CODING AGENT OPTIONS:',
-    '  -p, --print                   Non-interactive mode: run prompt and exit',
-    '  -c, --continue                Continue the previous session',
-    '  -r, --resume                  Pick a previous session to resume',
-    '  --model <provider/id>         Choose model (e.g. vexon-codex/gpt-5)',
-    '  --thinking <level>            off | minimal | low | medium | high | xhigh',
-    '  --tools <list>                Allowlist tool names (read,bash,edit,write,grep,find,ls)',
-    '  --no-session                  Run without saving session history',
-    '  --list-models [query]         List all available models in the harness',
-    '  --export <session.jsonl>      Export a session transcript to HTML',
-    '  --help-all                    Show full coding agent engine help',
-    '  -v, --version                 Print version',
-    '  -h, --help                    Print this help',
+    palette.bold('CODING AGENT OPTIONS'),
+    formatEntry('-p, --print', 'Non-interactive mode: run prompt and exit'),
+    formatEntry('-c, --continue', 'Continue the previous session'),
+    formatEntry('-r, --resume', 'Pick a previous session to resume'),
+    formatEntry('--model <provider/id>', 'Choose model (e.g. vexon-codex/gpt-5)'),
+    formatEntry('--thinking <level>', 'off | minimal | low | medium | high | xhigh'),
+    formatEntry('--tools <list>', 'Allowlist tool names (read,bash,edit,write,grep,find,ls)'),
+    formatEntry('--no-session', 'Run without saving session history'),
+    formatEntry('--list-models [query]', 'List all available models in the harness'),
+    formatEntry('--export <session.jsonl>', 'Export a session transcript to HTML'),
+    formatEntry('--help-all', 'Show full coding agent engine help'),
+    formatEntry('-v, --version', 'Print version'),
+    formatEntry('-h, --help', 'Print this help'),
     '',
-    'IN-SESSION COMMANDS:',
-    '  /model                        Switch between synced Vexon models',
-    '  /resume                       Switch or resume a session',
-    '  /vexon-status                 Show account and gateway status',
-    '  /vexon-sync                   Re-sync models from Vexon Gateway',
-    '  /vexon-login                  Sign in or switch Vexon account',
+    palette.bold('IN-SESSION COMMANDS'),
+    formatEntry('/vexon  (Alt+V)', 'Open interactive Vexon Command Palette'),
+    formatEntry('/vexon-models', 'Searchable model & pricing picker'),
+    formatEntry('/vexon-balance', 'Dashboard with live balance & session stats'),
+    formatEntry('/vexon-thinking [level]', 'Change reasoning thinking level'),
+    formatEntry('/vexon-theme [dark|light]', 'Switch or toggle Vexon TUI theme'),
+    formatEntry('/vexon-status', 'Open account & session dashboard'),
+    formatEntry('/vexon-sync', 'Re-sync models from Vexon Gateway'),
+    formatEntry('/vexon-login', 'Sign in or switch Vexon account'),
+    formatEntry('/model', 'Built-in model switcher'),
+    formatEntry('/resume', 'Switch or resume a session'),
     '',
-    `Dashboard: ${VEXON_KEYS_URL}`,
+    `${palette.dim('Dashboard: ')}${palette.accent(VEXON_KEYS_URL)}`,
   ].join('\n') + '\n';
 }
 
@@ -134,20 +194,23 @@ export async function runVexonCommand(
   rt: CommandRuntime,
 ): Promise<number> {
   const flags = parseSubFlags(rest);
+  const useColor = !flags.json && shouldUseColor(rt.isTty);
+  const palette = createPalette(useColor);
+  const cardWidth = resolveCardWidth();
   const config = readConfig(rt.paths);
   let baseUrl = resolveEffectiveBaseUrl(config, flags.baseUrl);
   if (flags.baseUrl) {
     const check = validateBaseUrl(flags.baseUrl);
     if (!check.ok) {
       if (flags.json) emitJson(rt, { ok: false, error: check.reason });
-      else rt.stderr(`Error: ${check.reason}\n`);
+      else rt.stderr(`${palette.error('✕')} ${check.reason}\n`);
       return EXIT_CODE.CLI_ERROR;
     }
     baseUrl = check.url;
   }
 
   if (command === 'help' || command === '--help' || command === '-h') {
-    rt.stdout(renderVexonHelp());
+    rt.stdout(renderVexonHelp(useColor, resolveCardWidth(84)));
     return EXIT_CODE.OK;
   }
   if (command === '--version' || command === '-v') {
@@ -160,7 +223,7 @@ export async function runVexonCommand(
     const removedConfig = resetConfig(rt.paths);
     const removedAgentEntries = clearVexonFromPiAgentDir(rt.paths);
     if (flags.json) emitJson(rt, { ok: true, removedConfig, removedAgentEntries });
-    else rt.stdout(`${rt.messages.loggedOut}\n`);
+    else rt.stdout(`${palette.success('✓')} ${rt.messages.loggedOut}\n`);
     return EXIT_CODE.OK;
   }
 
@@ -169,13 +232,13 @@ export async function runVexonCommand(
       const verified = await verifyOtpCode({ email: flags.email, code: flags.code, baseUrl, fetchImpl: rt.fetchImpl });
       if (!verified.ok) {
         if (flags.json) emitJson(rt, { ok: false, error: verified.error });
-        else rt.stderr(`Error: ${verified.error}\n`);
+        else rt.stderr(`${palette.error('✕')} ${verified.error}\n`);
         return EXIT_CODE.ERROR;
       }
       const primaryKey = Object.values(verified.keys)[0];
       if (!primaryKey) {
         if (flags.json) emitJson(rt, { ok: false, error: 'Gateway returned no API keys' });
-        else rt.stderr('Error: Gateway returned no API keys\n');
+        else rt.stderr(`${palette.error('✕')} Gateway returned no API keys\n`);
         return EXIT_CODE.ERROR;
       }
       const email = flags.email.trim().toLowerCase();
@@ -185,7 +248,7 @@ export async function runVexonCommand(
       if (flags.json) {
         emitJson(rt, { ok: true, mode: 'otp', email, baseUrl: verified.baseUrl, ...sync, failed: discovered.failed });
       } else {
-        rt.stdout(`${rt.messages.signedIn}: ${email} (${sync.providerCount} providers, ${sync.modelCount} models)\n`);
+        rt.stdout(`${palette.success('✓')} ${rt.messages.signedIn}: ${palette.bold(email)} ${palette.dim(`(${sync.providerCount} providers, ${sync.modelCount} models)`)}\n`);
       }
       return EXIT_CODE.OK;
     }
@@ -194,19 +257,19 @@ export async function runVexonCommand(
       const requested = await requestOtpCode({ email: flags.email, baseUrl, fetchImpl: rt.fetchImpl });
       if (!requested.ok) {
         if (flags.json) emitJson(rt, { ok: false, error: requested.error });
-        else rt.stderr(`Error: ${requested.error}\n`);
+        else rt.stderr(`${palette.error('✕')} ${requested.error}\n`);
         return EXIT_CODE.ERROR;
       }
       if (requested.status === 'account-not-found') {
         const reg = await registerOtpAccount({ email: flags.email, baseUrl: requested.baseUrl, fetchImpl: rt.fetchImpl });
         if (!reg.ok) {
           if (flags.json) emitJson(rt, { ok: false, error: reg.error });
-          else rt.stderr(`Error: ${reg.error}\n`);
+          else rt.stderr(`${palette.error('✕')} ${reg.error}\n`);
           return EXIT_CODE.ERROR;
         }
       }
       if (flags.json) emitJson(rt, { ok: true, status: 'code-sent', email: flags.email.trim().toLowerCase(), baseUrl: requested.baseUrl });
-      else rt.stdout(`${rt.messages.otpSent} ${flags.email}. Run: vexon login --email ${flags.email} --code 123456\n`);
+      else rt.stdout(`${palette.success('✓')} ${rt.messages.otpSent} ${palette.bold(flags.email)}. Run: ${palette.accent(`vexon login --email ${flags.email} --code 123456`)}\n`);
       return EXIT_CODE.OK;
     }
 
@@ -214,14 +277,14 @@ export async function runVexonCommand(
       const check = validateApiKey(flags.key);
       if (!check.ok) {
         if (flags.json) emitJson(rt, { ok: false, error: `${rt.messages.invalidKey}: ${check.reason}` });
-        else rt.stderr(`Error: ${rt.messages.invalidKey}: ${check.reason}\n`);
+        else rt.stderr(`${palette.error('✕')} ${rt.messages.invalidKey}: ${check.reason}\n`);
         return EXIT_CODE.CLI_ERROR;
       }
       writeConfig(rt.paths, { apiKey: check.key, baseUrl, lang: rt.lang }, rt.now);
       const discovered = await discoverAllVexonProviders({ apiKey: check.key, baseUrl, fetchImpl: rt.fetchImpl });
       const sync = syncVexonToPiAgentDir(rt.paths, discovered.providers);
       if (flags.json) emitJson(rt, { ok: true, mode: 'key', baseUrl, ...sync, failed: discovered.failed });
-      else rt.stdout(`${rt.messages.signedIn}: ${maskApiKey(check.key)} (${sync.providerCount} providers, ${sync.modelCount} models)\n`);
+      else rt.stdout(`${palette.success('✓')} ${rt.messages.signedIn}: ${palette.bold(maskApiKey(check.key))} ${palette.dim(`(${sync.providerCount} providers, ${sync.modelCount} models)`)}\n`);
       return EXIT_CODE.OK;
     }
 
@@ -235,14 +298,14 @@ export async function runVexonCommand(
     }
 
     if (flags.json) emitJson(rt, { ok: false, error: rt.messages.notSignedIn });
-    else rt.stderr(`Error: ${rt.messages.notSignedIn}\n`);
+    else rt.stderr(`${palette.error('✕')} ${rt.messages.notSignedIn}\n`);
     return EXIT_CODE.CLI_ERROR;
   }
 
   if (command === 'sync') {
     if (!hasVexonCredentials(config)) {
       if (flags.json) emitJson(rt, { ok: false, error: rt.messages.notSignedIn });
-      else rt.stderr(`Error: ${rt.messages.notSignedIn}\n`);
+      else rt.stderr(`${palette.error('✕')} ${rt.messages.notSignedIn}\n`);
       return EXIT_CODE.ERROR;
     }
     const discovered = await discoverAllVexonProviders({
@@ -253,7 +316,7 @@ export async function runVexonCommand(
     });
     const sync = syncVexonToPiAgentDir(rt.paths, discovered.providers);
     if (flags.json) emitJson(rt, { ok: true, baseUrl, ...sync, failed: discovered.failed });
-    else rt.stdout(`Synced ${sync.providerCount} providers (${sync.modelCount} models).\n`);
+    else rt.stdout(`${palette.success('✓')} Synced ${palette.bold(String(sync.providerCount))} providers (${palette.bold(String(sync.modelCount))} models) from ${palette.accent(baseUrl)}.\n`);
     return EXIT_CODE.OK;
   }
 
@@ -274,15 +337,90 @@ export async function runVexonCommand(
     };
     if (flags.json) emitJson(rt, payload);
     else {
-      rt.stdout(`Vexon CLI v${CLI_VERSION}\n`);
-      rt.stdout(`  Account: ${config.email ?? payload.keyPreview ?? '(not signed in)'}\n`);
-      rt.stdout(`  Gateway: ${baseUrl}\n`);
-      rt.stdout(`  Synced:  ${summary.providerCount} providers, ${summary.modelCount} models\n`);
+      const stateBadge = signedIn
+        ? palette.success('● Signed in')
+        : palette.warning('○ Not signed in');
+      const lines = [
+        stateBadge,
+        palette.border('─'.repeat(Math.max(10, cardWidth - 4))),
+        formatRow(palette, 'Account', config.email ?? payload.keyPreview ?? palette.dim('(not signed in)')),
+        formatRow(palette, 'Gateway', palette.accent(baseUrl)),
+        formatRow(palette, 'Synced', `${summary.providerCount} providers · ${summary.modelCount} models`),
+      ];
       if (summary.defaultProvider && summary.defaultModel) {
-        rt.stdout(`  Default: ${summary.defaultProvider}/${summary.defaultModel}\n`);
+        lines.push(formatRow(palette, 'Default', palette.accent(`${summary.defaultProvider}/${summary.defaultModel}`)));
       }
-      rt.stdout(`  Dir:     ${rt.paths.agentDir}\n`);
+      lines.push(formatRow(palette, 'Config dir', palette.muted(rt.paths.agentDir)));
+
+      const box = renderBox({
+        title: '◆ VEXON Status',
+        subtitle: `v${CLI_VERSION}`,
+        lines,
+        width: cardWidth,
+        borderColor: palette.border,
+        titleColor: palette.brand,
+        subtitleColor: palette.dim,
+      });
+      rt.stdout(`${box.join('\n')}\n`);
     }
+    return EXIT_CODE.OK;
+  }
+
+  if (command === 'balance') {
+    const apiKey = resolveEffectiveApiKey(config);
+    if (!apiKey) {
+      if (flags.json) emitJson(rt, { ok: false, error: rt.messages.notSignedIn });
+      else rt.stderr(`${palette.error('✕')} ${rt.messages.notSignedIn}\n`);
+      return EXIT_CODE.ERROR;
+    }
+    const result = await fetchVexonBalance({ apiKey, baseUrl, fetchImpl: rt.fetchImpl });
+    if (!result.ok) {
+      if (flags.json) emitJson(rt, { ok: false, error: result.error });
+      else rt.stderr(`${palette.error('✕')} ${result.error}\n`);
+      return EXIT_CODE.ERROR;
+    }
+    if (flags.json) {
+      emitJson(rt, { ok: true, baseUrl: result.baseUrl, ...result.balance });
+      return EXIT_CODE.OK;
+    }
+    const formatted = `◈ ${formatVexonBalance(result.balance)}`;
+    const balanceStyled = result.balance.balance <= 0
+      ? palette.error(palette.bold(formatted))
+      : result.balance.balance < 1
+        ? palette.warning(palette.bold(formatted))
+        : palette.success(palette.bold(formatted));
+    const lines: string[] = [
+      formatRow(palette, 'Account', config.email ?? maskApiKey(apiKey)),
+      formatRow(palette, 'Gateway', palette.accent(result.baseUrl)),
+      formatRow(palette, 'Balance', balanceStyled),
+    ];
+    if (result.balance.updatedAt) {
+      lines.push(formatRow(palette, 'Updated', palette.dim(result.balance.updatedAt)));
+    }
+    const txs = result.balance.transactions?.slice(0, 5)
+      ?? (result.balance.lastTransaction ? [result.balance.lastTransaction] : []);
+    if (txs.length > 0) {
+      lines.push(renderHorizontalRule(Math.max(10, cardWidth - 4), palette.border));
+      lines.push(palette.bold('Recent Transactions'));
+      for (const tx of txs) {
+        const deltaText = formatDelta(tx.delta, result.balance.currency);
+        const deltaStyled = tx.delta < 0
+          ? palette.error(padEndVisible(deltaText, 11))
+          : palette.success(padEndVisible(deltaText, 11));
+        const detail = [tx.model, tx.reason].filter(Boolean).join(' · ') || 'usage';
+        lines.push(`  ${deltaStyled}${palette.muted(detail)}`);
+      }
+    }
+    const box = renderBox({
+      title: '◆ VEXON Balance',
+      subtitle: `v${CLI_VERSION}`,
+      lines,
+      width: cardWidth,
+      borderColor: palette.border,
+      titleColor: palette.brand,
+      subtitleColor: palette.dim,
+    });
+    rt.stdout(`${box.join('\n')}\n`);
     return EXIT_CODE.OK;
   }
 
@@ -293,16 +431,37 @@ export async function runVexonCommand(
       return EXIT_CODE.OK;
     }
     if (summary.modelCount === 0) {
-      rt.stdout(`${rt.messages.noModelsSynced}\n`);
+      rt.stdout(`${palette.warning('○')} ${rt.messages.noModelsSynced}\n`);
       return EXIT_CODE.OK;
     }
-    rt.stdout(`Synced Vexon models (${summary.modelCount}):\n`);
+    const lines: string[] = [
+      `${palette.brand('◆ VEXON Models')} ${palette.dim(`(${summary.providerCount} providers · ${summary.modelCount} models)`)}`,
+      '',
+    ];
     for (const provider of summary.providers) {
-      rt.stdout(`  [${provider.id}] ${provider.name} (${provider.modelCount})\n`);
+      lines.push(`${palette.accent('◆')} ${palette.bold(`[${provider.id}]`)} ${palette.muted(provider.name)} ${palette.dim(`(${provider.modelCount})`)}`);
+      let maxIdLen = 16;
       for (const model of provider.models) {
-        rt.stdout(`    - ${provider.id}/${model.id}\n`);
+        maxIdLen = Math.max(maxIdLen, visibleWidth(`${provider.id}/${model.id}`));
       }
+      maxIdLen = Math.min(maxIdLen + 2, 46);
+      for (const model of provider.models) {
+        const isDefault = summary.defaultProvider === provider.id && summary.defaultModel === model.id;
+        const ctx = model.contextWindow ? palette.dim(padEndVisible(formatTokens(model.contextWindow), 6)) : '';
+        const priceRaw = formatModelPricing(model.inputPrice, model.outputPrice);
+        const price = priceRaw
+          ? priceRaw === 'free'
+            ? palette.success(padEndVisible(priceRaw, 12))
+            : palette.muted(padEndVisible(priceRaw, 12))
+          : '';
+        const meta = `${ctx}${price}`.trimEnd();
+        const marker = isDefault ? ` ${palette.warning('★ default')}` : '';
+        const idStyled = `${provider.id}/${palette.accent(model.id)}`;
+        lines.push(`  ${palette.dim('·')} ${padEndVisible(idStyled, maxIdLen)}${meta}${marker}`);
+      }
+      lines.push('');
     }
+    rt.stdout(`${lines.join('\n').trimEnd()}\n`);
     return EXIT_CODE.OK;
   }
 
@@ -327,11 +486,35 @@ export async function runVexonCommand(
     };
     if (flags.json) emitJson(rt, payload);
     else {
-      rt.stdout(`Vexon Doctor (v${CLI_VERSION})\n`);
-      rt.stdout(`  Node:    v${process.versions.node}\n`);
-      rt.stdout(`  Auth:    ${signedIn ? 'OK' : 'MISSING'}\n`);
-      rt.stdout(`  Gateway: ${gateway.ok ? `${rt.messages.gatewayOnline} (${gateway.baseUrl})` : `${rt.messages.gatewayOffline}: ${gateway.error}`}\n`);
-      rt.stdout(`  Models:  ${summary.providerCount} providers, ${summary.modelCount} models\n`);
+      const okMark = palette.success('✓');
+      const failMark = palette.error('✕');
+      const gatewayDetail = gateway.ok
+        ? gateway.offline
+          ? `${palette.dim('offline check skipped')} ${palette.accent(`(${gateway.baseUrl})`)}`
+          : `${palette.success(rt.messages.gatewayOnline)} ${palette.dim(`(${gateway.latencyMs}ms)`)} ${palette.accent(gateway.baseUrl)}`
+        : `${palette.error(rt.messages.gatewayOffline)}: ${gateway.error}`;
+
+      const lines = [
+        `${okMark} ${padEndVisible('Node.js', 10)}${palette.muted(`v${process.versions.node}`)}`,
+        `${signedIn ? okMark : failMark} ${padEndVisible('Auth', 10)}${signedIn ? palette.success('OK') : palette.error('MISSING')}`,
+        `${gateway.ok ? okMark : failMark} ${padEndVisible('Gateway', 10)}${gatewayDetail}`,
+        `${summary.modelCount > 0 ? okMark : failMark} ${padEndVisible('Models', 10)}${summary.providerCount} providers · ${summary.modelCount} models`,
+      ];
+      if (!healthy) {
+        lines.push(palette.border('─'.repeat(Math.max(10, cardWidth - 4))));
+        lines.push(`${palette.dim('Next: ')}${palette.accent(!signedIn ? 'vexon login' : summary.modelCount === 0 ? 'vexon sync' : 'Check network / gateway')}`);
+      }
+
+      const box = renderBox({
+        title: '◆ VEXON Doctor',
+        subtitle: `v${CLI_VERSION}`,
+        lines,
+        width: cardWidth,
+        borderColor: palette.border,
+        titleColor: palette.brand,
+        subtitleColor: palette.dim,
+      });
+      rt.stdout(`${box.join('\n')}\n`);
     }
     return healthy ? EXIT_CODE.OK : EXIT_CODE.ERROR;
   }
@@ -340,7 +523,7 @@ export async function runVexonCommand(
     const latest = await fetchLatestNpmVersion({ channel: flags.channel, fetchImpl: rt.fetchImpl });
     if (!latest.ok) {
       if (flags.json) emitJson(rt, { ok: false, currentVersion: CLI_VERSION, error: latest.error });
-      else rt.stderr(`Error: ${latest.error}\n`);
+      else rt.stderr(`${palette.error('✕')} ${latest.error}\n`);
       return EXIT_CODE.ERROR;
     }
     const updateAvailable = compareSemver(latest.version, CLI_VERSION) > 0;
@@ -348,13 +531,25 @@ export async function runVexonCommand(
     if (flags.json) {
       emitJson(rt, { ok: true, currentVersion: CLI_VERSION, latestVersion: latest.version, updateAvailable, updateCommand });
     } else if (updateAvailable) {
-      rt.stdout(`${rt.messages.updateAvailable}: ${CLI_VERSION} -> ${latest.version}\nRun: ${updateCommand}\n`);
+      const box = renderBox({
+        title: '◆ VEXON Update',
+        subtitle: `${CLI_VERSION} → ${latest.version}`,
+        lines: [
+          palette.warning(rt.messages.updateAvailable),
+          `${palette.dim('Run: ')}${palette.accent(updateCommand)}`,
+        ],
+        width: cardWidth,
+        borderColor: palette.border,
+        titleColor: palette.brand,
+        subtitleColor: palette.warning,
+      });
+      rt.stdout(`${box.join('\n')}\n`);
     } else {
-      rt.stdout(`${rt.messages.upToDate} (v${CLI_VERSION})\n`);
+      rt.stdout(`${palette.success('✓')} ${rt.messages.upToDate} ${palette.dim(`(v${CLI_VERSION})`)}\n`);
     }
     return EXIT_CODE.OK;
   }
 
-  rt.stdout(renderVexonHelp());
+  rt.stdout(renderVexonHelp(useColor, resolveCardWidth(84)));
   return EXIT_CODE.OK;
 }

@@ -1,6 +1,6 @@
 {
   "name": "vexon-cli",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Vexon AI coding agent CLI harness for the terminal",
   "private": false,
   "type": "module",

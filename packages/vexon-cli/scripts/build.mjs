@@ -60,6 +60,16 @@ for (const file of [
 copyDirIfExists('core/export-html/vendor');
 copyDirIfExists('modes/interactive/assets');
 
+const vexonThemeDir = path.join(cliRoot, 'themes');
+const outThemeDir = path.join(outDir, 'modes', 'interactive', 'theme');
+for (const file of ['dark.json', 'light.json']) {
+  const src = path.join(vexonThemeDir, file);
+  if (fs.existsSync(src)) {
+    fs.mkdirSync(outThemeDir, { recursive: true });
+    fs.copyFileSync(src, path.join(outThemeDir, file));
+  }
+}
+
 const files = [];
 const walk = (dir) => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

@@ -1,4 +1,4 @@
-import { cancel, intro, isCancel, log, spinner, text } from '@clack/prompts';
+import { cancel, intro, isCancel, log, note, outro, spinner, text } from '@clack/prompts';
 import { z } from 'zod';
 import { discoverAllVexonProviders, registerOtpAccount, requestOtpCode, verifyOtpCode, type FetchFn } from './api.js';
 import { readConfig, resolveEffectiveBaseUrl, writeConfig } from './config.js';
@@ -6,6 +6,7 @@ import { CLI_VERSION } from './constants.js';
 import type { Lang, Messages } from './i18n.js';
 import type { VexonPaths } from './paths.js';
 import { syncVexonToPiAgentDir, type SyncResult } from './pi-sync.js';
+import { createPalette, shouldUseColor } from './ui.js';
 
 export interface InteractiveAuthContext {
   paths: VexonPaths;
@@ -40,10 +41,11 @@ export async function promptEmailOtpLogin(
   ctx: InteractiveAuthContext,
   preferredBaseUrl?: string,
 ): Promise<InteractiveAuthResult | null> {
+  const palette = createPalette(shouldUseColor(Boolean(process.stdout.isTTY)));
   const existingConfig = readConfig(ctx.paths);
   const baseUrl = resolveEffectiveBaseUrl(existingConfig, preferredBaseUrl);
 
-  intro(`vexon-cli v${CLI_VERSION}`);
+  intro(`${palette.badge(' ◆ VEXON ')} ${palette.dim(`v${CLI_VERSION}`)}`);
   log.info(ctx.messages.loginPromptIntro);
 
   const emailRaw = await text({
@@ -109,7 +111,18 @@ export async function promptEmailOtpLogin(
     fetchImpl: ctx.fetchImpl,
   });
   const sync = syncVexonToPiAgentDir(ctx.paths, discovered.providers);
-  spin.stop(`${ctx.messages.signedIn}: ${email} (${sync.providerCount} providers, ${sync.modelCount} models)`);
+  spin.stop(`${ctx.messages.signedIn}: ${email}`);
+
+  const summaryLines = [
+    `${palette.dim('Account   ')}${email}`,
+    `${palette.dim('Gateway   ')}${palette.accent(verified.baseUrl)}`,
+    `${palette.dim('Synced    ')}${sync.providerCount} providers · ${sync.modelCount} models`,
+  ];
+  if (sync.defaultProvider && sync.defaultModel) {
+    summaryLines.push(`${palette.dim('Default   ')}${palette.accent(`${sync.defaultProvider}/${sync.defaultModel}`)}`);
+  }
+  note(summaryLines.join('\n'), 'Vexon Ready');
+  outro(palette.dim('Launching Vexon coding agent...'));
 
   return {
     email,

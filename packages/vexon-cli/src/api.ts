@@ -19,6 +19,23 @@ export interface ModelEntry {
   supportsImage?: boolean;
 }
 
+export interface VexonBalanceTransaction {
+  id?: string;
+  delta: number;
+  reason?: string;
+  model?: string;
+  createdAt?: string;
+}
+
+export interface VexonBalanceSnapshot {
+  balance: number;
+  currency: string;
+  unit: string;
+  updatedAt: string | null;
+  lastTransaction?: VexonBalanceTransaction;
+  transactions?: VexonBalanceTransaction[];
+}
+
 export interface SyncedVexonProvider {
   providerId: string;
   name: string;
@@ -93,6 +110,190 @@ const VerifyAckSchema = z.object({
 const NpmRegistrySchema = z.object({
   'dist-tags': z.record(z.string(), z.string()),
 });
+
+const BalanceNumberSchema = z.union([
+  z.number().finite(),
+  z.string().trim().min(1).transform((raw) => Number(raw)).pipe(z.number().finite()),
+]);
+
+const OptionalBalanceNumberSchema = BalanceNumberSchema.optional().catch(undefined);
+const OptionalBalanceStringSchema = z.string().trim().min(1).optional().catch(undefined);
+
+const BalanceTransactionSchema = z.object({
+  id: OptionalBalanceStringSchema,
+  txId: OptionalBalanceStringSchema,
+  tx_id: OptionalBalanceStringSchema,
+  delta: OptionalBalanceNumberSchema,
+  amount: OptionalBalanceNumberSchema,
+  change: OptionalBalanceNumberSchema,
+  reason: OptionalBalanceStringSchema,
+  type: OptionalBalanceStringSchema,
+  model: OptionalBalanceStringSchema,
+  modelId: OptionalBalanceStringSchema,
+  model_id: OptionalBalanceStringSchema,
+  createdAt: OptionalBalanceStringSchema,
+  created_at: OptionalBalanceStringSchema,
+});
+
+const BalanceRootSchema = z.object({
+  balance: OptionalBalanceNumberSchema,
+  credits: OptionalBalanceNumberSchema,
+  remaining: OptionalBalanceNumberSchema,
+  amount: OptionalBalanceNumberSchema,
+  currency: OptionalBalanceStringSchema,
+  unit: OptionalBalanceStringSchema,
+  updatedAt: OptionalBalanceStringSchema,
+  updated_at: OptionalBalanceStringSchema,
+  delta: OptionalBalanceNumberSchema,
+  txId: OptionalBalanceStringSchema,
+  tx_id: OptionalBalanceStringSchema,
+  reason: OptionalBalanceStringSchema,
+  model: OptionalBalanceStringSchema,
+  modelId: OptionalBalanceStringSchema,
+  lastTransaction: BalanceTransactionSchema.optional().catch(undefined),
+  last_transaction: BalanceTransactionSchema.optional().catch(undefined),
+  transaction: BalanceTransactionSchema.optional().catch(undefined),
+  transactions: z.array(z.unknown()).optional().catch(undefined),
+  recentTransactions: z.array(z.unknown()).optional().catch(undefined),
+  recent_transactions: z.array(z.unknown()).optional().catch(undefined),
+  history: z.array(z.unknown()).optional().catch(undefined),
+});
+
+const BalanceEnvelopeSchema = z.object({
+  data: BalanceRootSchema,
+});
+
+function toBalanceTransaction(raw: z.infer<typeof BalanceTransactionSchema>): VexonBalanceTransaction | null {
+  const delta = raw.delta ?? raw.amount ?? raw.change;
+  if (delta === undefined) return null;
+  const tx: VexonBalanceTransaction = { delta };
+  const id = raw.id ?? raw.txId ?? raw.tx_id;
+  const reason = raw.reason ?? raw.type;
+  const model = raw.model ?? raw.modelId ?? raw.model_id;
+  const createdAt = raw.createdAt ?? raw.created_at;
+  if (id) tx.id = id;
+  if (reason) tx.reason = reason;
+  if (model) tx.model = model;
+  if (createdAt) tx.createdAt = createdAt;
+  return tx;
+}
+
+function normalizeBalancePayload(rawJson: unknown): VexonBalanceSnapshot | null {
+  const envelope = BalanceEnvelopeSchema.safeParse(rawJson);
+  const direct = envelope.success ? null : BalanceRootSchema.safeParse(rawJson);
+  const root = envelope.success ? envelope.data.data : direct?.success ? direct.data : null;
+  if (!root) return null;
+
+  const balance = root.balance ?? root.credits ?? root.remaining ?? root.amount;
+  if (balance === undefined) return null;
+
+  const currency = root.currency ?? 'USD';
+  const unit = root.unit ?? 'credit';
+  const updatedAt = root.updatedAt ?? root.updated_at ?? null;
+
+  const rawTx = root.lastTransaction ?? root.last_transaction ?? root.transaction;
+  let lastTransaction: VexonBalanceTransaction | undefined;
+  if (rawTx) {
+    lastTransaction = toBalanceTransaction(rawTx) ?? undefined;
+  } else if (root.delta !== undefined && root.delta !== 0) {
+    const inlineTx: VexonBalanceTransaction = { delta: root.delta };
+    const id = root.txId ?? root.tx_id;
+    if (id) inlineTx.id = id;
+    if (root.reason) inlineTx.reason = root.reason;
+    const model = root.model ?? root.modelId;
+    if (model) inlineTx.model = model;
+    if (updatedAt) inlineTx.createdAt = updatedAt;
+    lastTransaction = inlineTx;
+  }
+
+  const rawHistory = root.transactions ?? root.recentTransactions ?? root.recent_transactions ?? root.history;
+  const transactions: VexonBalanceTransaction[] = [];
+  if (Array.isArray(rawHistory)) {
+    for (const item of rawHistory) {
+      const parsed = BalanceTransactionSchema.safeParse(item);
+      if (!parsed.success) continue;
+      const tx = toBalanceTransaction(parsed.data);
+      if (tx) transactions.push(tx);
+      if (transactions.length >= 20) break;
+    }
+  }
+  if (!lastTransaction && transactions.length > 0) {
+    lastTransaction = transactions[0];
+  }
+
+  const snapshot: VexonBalanceSnapshot = {
+    balance,
+    currency,
+    unit,
+    updatedAt,
+  };
+  if (lastTransaction) snapshot.lastTransaction = lastTransaction;
+  if (transactions.length > 0) snapshot.transactions = transactions;
+  return snapshot;
+}
+
+export function formatVexonBalance(
+  snapshot: Pick<VexonBalanceSnapshot, 'balance' | 'currency' | 'unit'>,
+): string {
+  const value = snapshot.balance;
+  if (!Number.isFinite(value)) return '$0.00';
+  const isUsd = snapshot.currency.toUpperCase() === 'USD' || snapshot.unit.toLowerCase() === 'usd';
+  if (isUsd) {
+    const abs = Math.abs(value);
+    const sign = value < 0 ? '-' : '';
+    if (abs === 0) return '$0.00';
+    if (abs < 0.01) return `${sign}$${abs.toFixed(4)}`;
+    return `${sign}$${abs.toFixed(2)}`;
+  }
+  const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(2);
+  return `${formatted} ${snapshot.unit}`;
+}
+
+export async function fetchVexonBalance(params: {
+  apiKey: string;
+  baseUrl?: string;
+  fetchImpl?: FetchFn;
+  timeoutMs?: number;
+}): Promise<{ ok: true; baseUrl: string; balance: VexonBalanceSnapshot } | { ok: false; error: string }> {
+  const apiKey = params.apiKey.trim();
+  if (!apiKey) {
+    return { ok: false, error: 'Vexon API key is required' };
+  }
+  const fetchImpl = params.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = params.timeoutMs ?? 8000;
+  const candidates = buildBaseUrlCandidates(params.baseUrl);
+  let lastError = 'Could not reach Vexon balance endpoint';
+
+  for (const baseUrl of candidates) {
+    try {
+      const response = await fetchImpl(`${baseUrl}/account/balance`, {
+        method: 'GET',
+        headers: {
+          accept: 'application/json',
+          authorization: `Bearer ${apiKey}`,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          return { ok: false, error: `Authentication failed (HTTP ${response.status})` };
+        }
+        lastError = `Balance request failed (HTTP ${response.status})`;
+        continue;
+      }
+      const rawJson: unknown = await response.json().catch(() => null);
+      const balance = normalizeBalancePayload(rawJson);
+      if (!balance) {
+        lastError = 'Invalid balance payload from Vexon';
+        continue;
+      }
+      return { ok: true, baseUrl, balance };
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return { ok: false, error: lastError };
+}
 
 const VEXON_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
