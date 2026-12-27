@@ -2,6 +2,38 @@ import type { ReleaseNotesRelease } from '@/components/update/releaseNotes';
 
 export const VEXON_RELEASE_NOTES: ReleaseNotesRelease[] = [
   {
+    version: '1.3.0',
+    date: '2026-12-28',
+    title: 'Upstream OpenChamber v2.12.1 Sync & OpenCode 2.6.7',
+    intro: null,
+    groups: [
+      {
+        key: 'new',
+        bullets: [
+          'Synced upstream OpenChamber v2.9.0 through v2.12.1 (2,278 commits) and upgraded bundled OpenCode to 2.6.7',
+          'Added Machines and Account management in one window (new @openchamber/account-core workspace), hands-free voice chat, Squads, and background server mode on desktop',
+          'Added suggested replies under agent questions, inline video playback with client-side compression before sending, and file menu actions to reveal, rename, or delete the current file',
+          'Added Italian and Galician localizations alongside full Vietnamese (Tiếng Việt) support across UI, settings, Electron menus, and notifications',
+        ],
+      },
+      {
+        key: 'improvements',
+        bullets: [
+          'Faster session opening, smoother scrolling, lower idle server work, and faster large Git diffs across the app',
+          'Reopening a diff or side chat restores your previous scroll position, and switching back to a session restores the message you were reading',
+          'Expanded Vexon sign-in and billing hardening: canonical api.vexonshop.shop/v1 gateway URL with legacy migration, HTTP 408 delivery-unknown handling without code replay, and account-scoped billing request epochs',
+        ],
+      },
+      {
+        key: 'fixes',
+        bullets: [
+          'Preserved all Vexon features across the upstream sync: Vexon gateway providers, live pricing/balance SSE, Desktop host switcher layering, 1.x OpenCode 2 capability checks, and vexon:// OAuth focus deep-links',
+          'Fixed Windows terminal paths with special characters, IPv6 localhost dev-server detection, and conversation-only rewind after subagent runs',
+        ],
+      },
+    ],
+  },
+  {
     version: '1.2.6',
     date: '2026-12-06',
     title: 'Reliable Instance Switching & Local Compatibility Fix',

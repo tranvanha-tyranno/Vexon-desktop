@@ -1,7 +1,7 @@
 {
   "name": "@openchamber/web",
   "description": "Self-hosted workspace for AI coding agents. Work with one agent or coordinate dozens from your browser or phone.",
-  "version": "1.2.6",
+  "version": "1.3.0",
   "private": false,
   "type": "module",
   "main": "./build/server/index.js",
