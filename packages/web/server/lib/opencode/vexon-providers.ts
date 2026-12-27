@@ -25,14 +25,15 @@ export interface VexonProviderPreset {
   baseURL: string;
 }
 
-export const VEXON_GATEWAY_BASE_URL = 'https://vexonshop.shop/v1';
-export const VEXON_GATEWAY_FALLBACK_BASE_URLS: readonly string[] = [
-  'https://vexon.luminostech.tech/v1',
-  'https://api.vexonshop.shop/v1',
-];
+export const VEXON_GATEWAY_BASE_URL = 'https://api.vexonshop.shop/v1';
+export const VEXON_GATEWAY_FALLBACK_BASE_URLS: readonly string[] = [];
 export const VEXON_GATEWAY_BASE_URLS: readonly string[] = [
   VEXON_GATEWAY_BASE_URL,
   ...VEXON_GATEWAY_FALLBACK_BASE_URLS,
+];
+export const VEXON_LEGACY_GATEWAY_BASE_URLS: readonly string[] = [
+  'https://vexonshop.shop/v1',
+  'https://vexon.luminostech.tech/v1',
 ];
 export const VEXON_DEFAULT_CONTEXT_TOKENS = 1_000_000;
 export const VEXON_DISABLED_PROVIDER_IDS: readonly string[] = ['openai'];
@@ -197,7 +198,9 @@ export type VexonVerifyResult =
 
 const normalizeBaseURL = (baseURL: string): string => baseURL.replace(/\/+$/, '');
 
-const KNOWN_VEXON_GATEWAY_BASE_URLS = new Set(VEXON_GATEWAY_BASE_URLS.map(normalizeBaseURL));
+const KNOWN_VEXON_GATEWAY_BASE_URLS = new Set(
+  [...VEXON_GATEWAY_BASE_URLS, ...VEXON_LEGACY_GATEWAY_BASE_URLS].map(normalizeBaseURL),
+);
 
 const buildGatewayCandidateList = (preferredBaseURL?: string): string[] => {
   const seen = new Set<string>();

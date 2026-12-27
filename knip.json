@@ -101,6 +101,18 @@
         "scripts/**/*.ts"
       ]
     },
+    "packages/vexon-cli": {
+      "entry": [
+        "bin/vexon.mjs",
+        "src/index.ts",
+        "scripts/*.mjs",
+        "src/**/*.test.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "scripts/*.mjs"
+      ]
+    },
     "packages/mobile": {
       "entry": [
         "scripts/**/*.{js,cjs,mjs,ts}"

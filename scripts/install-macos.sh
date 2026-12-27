@@ -10,24 +10,48 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 RAW_ARCH="$(uname -m)"
-case "$RAW_ARCH" in
-  arm64|aarch64)
-    ARCH="arm64"
-    ;;
-  x86_64|amd64)
-    ARCH="x64"
-    ;;
-  *)
-    echo "Error: Unsupported macOS architecture: $RAW_ARCH" >&2
-    exit 1
-    ;;
-esac
+if [[ "$RAW_ARCH" == "x86_64" ]] && [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" == "1" ]]; then
+  ARCH="arm64"
+else
+  case "$RAW_ARCH" in
+    arm64|aarch64)
+      ARCH="arm64"
+      ;;
+    x86_64|amd64)
+      ARCH="x64"
+      ;;
+    *)
+      echo "Error: Unsupported macOS architecture: $RAW_ARCH" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+resolve_latest_tag() {
+  local effective_url tag release_json
+  effective_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+  if [[ "$effective_url" == *"/releases/tag/"* ]]; then
+    tag="${effective_url##*/releases/tag/}"
+    tag="${tag%%\?*}"
+    tag="${tag%/}"
+    if [[ -n "$tag" ]]; then
+      printf '%s\n' "$tag"
+      return 0
+    fi
+  fi
+  release_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
+  tag="$(printf '%s\n' "$release_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [[ -n "$tag" ]]; then
+    printf '%s\n' "$tag"
+    return 0
+  fi
+  return 1
+}
 
 if [[ -n "${VEXON_VERSION:-}" ]]; then
   TAG="v${VEXON_VERSION#v}"
 else
-  RELEASE_JSON="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest")"
-  TAG="$(printf '%s\n' "$RELEASE_JSON" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  TAG="$(resolve_latest_tag || true)"
   if [[ -z "$TAG" ]]; then
     echo "Error: Could not resolve latest Vexon release tag from GitHub." >&2
     exit 1
@@ -52,7 +76,11 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Downloading Vexon ${VERSION} (${ARCH})..."
-curl -fL --progress-bar "$DMG_URL" -o "$DMG_PATH"
+if ! curl -fL --progress-bar "$DMG_URL" -o "$DMG_PATH"; then
+  echo "Error: Failed to download ${DMG_NAME} from ${DMG_URL}." >&2
+  echo "Check available assets at https://github.com/${REPO}/releases/tag/${TAG} or pass VEXON_VERSION=<version>." >&2
+  exit 1
+fi
 
 echo "Mounting ${DMG_NAME}..."
 hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR" -quiet
@@ -83,9 +111,9 @@ install_app() {
 if [[ -w "$DEST_DIR" ]]; then
   echo "Installing to ${DEST_APP}..."
   install_app "$DEST_DIR"
-elif command -v sudo >/dev/null 2>&1 && [[ -t 0 || -t 1 ]]; then
+elif command -v sudo >/dev/null 2>&1 && [[ -r /dev/tty && -w /dev/tty ]]; then
   echo "Installing to ${DEST_APP} (administrator password may be requested)..."
-  if sudo rm -rf "$DEST_APP" && sudo ditto "$SRC_APP" "$DEST_APP"; then
+  if sudo -v </dev/tty && sudo rm -rf "$DEST_APP" && sudo ditto "$SRC_APP" "$DEST_APP"; then
     sudo xattr -dr com.apple.quarantine "$DEST_APP" >/dev/null 2>&1 || true
   else
     echo "Falling back to ${HOME}/Applications..."

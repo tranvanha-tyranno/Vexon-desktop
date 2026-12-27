@@ -239,3 +239,66 @@ jobs:
               --title "Vexon $TAG" \
               --generate-notes
           fi
+          CURRENT_BODY="$(gh release view "$TAG" -R "${{ github.repository }}" --json body -q .body 2>/dev/null || true)"
+          if [[ "$CURRENT_BODY" != *"install-macos.sh"* ]]; then
+            MACOS_NOTE="$(printf '%s\n' \
+              '### macOS Installation' \
+              '' \
+              'Recommended one-line install via Terminal (avoids macOS Gatekeeper quarantine):' \
+              '' \
+              '```bash' \
+              "curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install-macos.sh | bash" \
+              '```' \
+              '' \
+              'If you downloaded the `.dmg` manually and macOS blocks opening `Vexon.app`, drag it to `/Applications` and run:' \
+              '' \
+              '```bash' \
+              'xattr -dr com.apple.quarantine /Applications/Vexon.app' \
+              '```')"
+            if [[ -n "$CURRENT_BODY" ]]; then
+              NEW_BODY="${CURRENT_BODY}"$'\n\n'"${MACOS_NOTE}"
+            else
+              NEW_BODY="${MACOS_NOTE}"
+            fi
+            gh release edit "$TAG" -R "${{ github.repository }}" --notes "$NEW_BODY"
+          fi
+
+      - name: Update Homebrew Tap
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'tranvanha-tyranno/homebrew-vexon' }}
+        shell: bash
+        run: |
+          if [[ -z "${HOMEBREW_TAP_TOKEN:-}" ]]; then
+            echo "HOMEBREW_TAP_TOKEN not configured; skipping Homebrew Tap update."
+            exit 0
+          fi
+          TAG="${{ github.ref_name }}"
+          VERSION="${TAG#v}"
+          ARM_DMG="release-assets/vexon-mac-arm64/Vexon-${VERSION}-mac-arm64.dmg"
+          X64_DMG="release-assets/vexon-mac-x64/Vexon-${VERSION}-mac-x64.dmg"
+          if [[ ! -f "$ARM_DMG" || ! -f "$X64_DMG" ]]; then
+            echo "Both arm64 and x64 DMGs are required to update Homebrew Cask; skipping."
+            exit 0
+          fi
+          ARM_SHA="$(sha256sum "$ARM_DMG" | awk '{print $1}')"
+          X64_SHA="$(sha256sum "$X64_DMG" | awk '{print $1}')"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${HOMEBREW_TAP_REPO}.git" homebrew-tap
+          mkdir -p homebrew-tap/Casks
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/${TAG}/deploy/package-managers/homebrew/update-cask.mjs" -o /tmp/update-cask.mjs
+          node /tmp/update-cask.mjs \
+            --version "$VERSION" \
+            --arm64-sha256 "$ARM_SHA" \
+            --x64-sha256 "$X64_SHA" \
+            --output homebrew-tap/Casks/vexon.rb
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/vexon.rb
+          if git diff --cached --quiet; then
+            echo "Homebrew cask already up to date."
+            exit 0
+          fi
+          git commit -m "vexon ${VERSION}"
+          git push origin HEAD

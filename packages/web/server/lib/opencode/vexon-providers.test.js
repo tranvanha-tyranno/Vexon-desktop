@@ -87,7 +87,7 @@ describe('seedVexonProviders', () => {
     expect(written.providers['vexon-codex']).toEqual({
       package: 'aisdk:@ai-sdk/openai-compatible',
       name: 'Vexon Codex',
-      settings: { baseURL: 'https://vexonshop.shop/v1' },
+      settings: { baseURL: 'https://api.vexonshop.shop/v1' },
     });
   });
 
@@ -179,7 +179,7 @@ describe('verifyVexonCode', () => {
 
     const result = await verifyVexonCode({ email: ' User@Example.com ', code: ' 123456 ', fetchImpl });
 
-    expect(calls[0].url).toBe('https://vexonshop.shop/v1/auth/verify');
+    expect(calls[0].url).toBe('https://api.vexonshop.shop/v1/auth/verify');
     expect(JSON.parse(calls[0].init.body)).toEqual({ email: 'user@example.com', code: '123456' });
     expect(result.status).toBe('connected');
     if (result.status !== 'connected') throw new Error('expected connected');
@@ -249,49 +249,19 @@ describe('verifyVexonCode', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('automatically falls back to vexon.luminostech.tech and api.vexonshop.shop when vexonshop.shop fails', async () => {
-    const { fetchImpl, calls } = gateway((url, init) => {
-      if (url.startsWith('https://vexonshop.shop/')) {
+  it('uses only api.vexonshop.shop/v1 and does not fall back to legacy hosts', async () => {
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url.startsWith('https://api.vexonshop.shop/')) {
         return new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
       }
-      if (url === 'https://vexon.luminostech.tech/v1/auth/check-email') {
-        return jsonResponse({ error: 'bad gateway' }, { status: 502 });
-      }
-      if (url === 'https://api.vexonshop.shop/v1/auth/check-email') {
-        return jsonResponse({ valid: true, exists: true });
-      }
-      if (url === 'https://api.vexonshop.shop/v1/auth/login') {
-        return jsonResponse({ ok: true });
-      }
-      if (url === 'https://vexon.luminostech.tech/v1/auth/verify') {
-        return jsonResponse({ keys: { codex: 'sk-codex' } });
-      }
-      const authorization = init.headers?.authorization ?? init.headers?.Authorization;
-      if (url === 'https://vexon.luminostech.tech/v1/models' && authorization === 'Bearer sk-codex') {
-        return jsonResponse({ data: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex' }] });
-      }
-      return jsonResponse({ error: 'not found' }, { status: 404 });
+      return jsonResponse({ valid: true, exists: true });
     });
 
-    await expect(requestVexonCode({ email: 'user@example.com', fetchImpl })).resolves.toEqual({ status: 'code-sent' });
-    expect(calls.slice(0, 4).map((c) => c.url)).toEqual([
-      'https://vexonshop.shop/v1/auth/check-email',
-      'https://vexon.luminostech.tech/v1/auth/check-email',
+    await expect(requestVexonCode({ email: 'user@example.com', fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 502, code: 'gateway_unreachable' });
+    expect(calls.map((c) => c.url)).toEqual([
       'https://api.vexonshop.shop/v1/auth/check-email',
-      'https://api.vexonshop.shop/v1/auth/login',
     ]);
-
-    const verified = await verifyVexonCode({
-      email: 'user@example.com',
-      code: '123456',
-      presets: [VEXON_PROVIDER_PRESETS[0]],
-      fetchImpl,
-    });
-    expect(verified.status).toBe('connected');
-    if (verified.status === 'connected') {
-      expect(verified.baseURL).toBe('https://vexon.luminostech.tech/v1');
-      expect(verified.providers[0].baseURL).toBe('https://vexon.luminostech.tech/v1');
-    }
   });
 });
 
@@ -315,7 +285,7 @@ describe('Vexon email validation and in-app registration', () => {
 
   it('returns account-not-found when check-email reports the account does not exist yet', async () => {
     const { fetchImpl, calls } = gateway((url) => {
-      if (url === 'https://vexonshop.shop/v1/auth/check-email') {
+      if (url === 'https://api.vexonshop.shop/v1/auth/check-email') {
         return jsonResponse({ valid: true, exists: false });
       }
       return jsonResponse({ error: 'unexpected' }, { status: 500 });
@@ -325,12 +295,12 @@ describe('Vexon email validation and in-app registration', () => {
       status: 'account-not-found',
       email: 'newuser@example.com',
     });
-    expect(calls.map((c) => c.url)).toEqual(['https://vexonshop.shop/v1/auth/check-email']);
+    expect(calls.map((c) => c.url)).toEqual(['https://api.vexonshop.shop/v1/auth/check-email']);
   });
 
   it('surfaces email_undeliverable when the gateway rejects an undeliverable email', async () => {
     const { fetchImpl } = gateway((url) => {
-      if (url === 'https://vexonshop.shop/v1/auth/check-email') {
+      if (url === 'https://api.vexonshop.shop/v1/auth/check-email') {
         return jsonResponse({ error: 'Domain has no MX records', code: 'email_undeliverable' }, { status: 422 });
       }
       return jsonResponse({ error: 'unexpected' }, { status: 500 });
@@ -345,19 +315,19 @@ describe('Vexon email validation and in-app registration', () => {
       if (url.endsWith('/auth/check-email')) {
         return jsonResponse({ error: 'not found' }, { status: 404 });
       }
-      if (url === 'https://vexonshop.shop/v1/auth/login') {
+      if (url === 'https://api.vexonshop.shop/v1/auth/login') {
         return jsonResponse({ ok: true });
       }
       return jsonResponse({ error: 'unexpected' }, { status: 500 });
     });
 
     await expect(requestVexonCode({ email: 'user@example.com', fetchImpl })).resolves.toEqual({ status: 'code-sent' });
-    expect(calls.at(-1)?.url).toBe('https://vexonshop.shop/v1/auth/login');
+    expect(calls.at(-1)?.url).toBe('https://api.vexonshop.shop/v1/auth/login');
   });
 
   it('registers a new Vexon account and mails a verification code', async () => {
     const { fetchImpl, calls } = gateway((url) => {
-      if (url === 'https://vexonshop.shop/v1/auth/register') {
+      if (url === 'https://api.vexonshop.shop/v1/auth/register') {
         return jsonResponse({ ok: true, created: true }, { status: 201 });
       }
       return jsonResponse({ error: 'unexpected' }, { status: 500 });
@@ -368,16 +338,16 @@ describe('Vexon email validation and in-app registration', () => {
       created: true,
     });
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe('https://vexonshop.shop/v1/auth/register');
+    expect(calls[0].url).toBe('https://api.vexonshop.shop/v1/auth/register');
     expect(JSON.parse(calls[0].init.body)).toEqual({ email: 'new@example.com' });
   });
 
   it('falls back to sending a login code if /auth/register reports 409 conflict', async () => {
     const { fetchImpl, calls } = gateway((url) => {
-      if (url === 'https://vexonshop.shop/v1/auth/register') {
+      if (url === 'https://api.vexonshop.shop/v1/auth/register') {
         return jsonResponse({ error: 'Account already exists', code: 'account_exists' }, { status: 409 });
       }
-      if (url === 'https://vexonshop.shop/v1/auth/login') {
+      if (url === 'https://api.vexonshop.shop/v1/auth/login') {
         return jsonResponse({ pending: true });
       }
       return jsonResponse({ error: 'unexpected' }, { status: 500 });
@@ -388,8 +358,8 @@ describe('Vexon email validation and in-app registration', () => {
       created: false,
     });
     expect(calls.map((c) => c.url)).toEqual([
-      'https://vexonshop.shop/v1/auth/register',
-      'https://vexonshop.shop/v1/auth/login',
+      'https://api.vexonshop.shop/v1/auth/register',
+      'https://api.vexonshop.shop/v1/auth/login',
     ]);
   });
 });
@@ -486,12 +456,13 @@ describe('Vexon gateway sign-in contract', () => {
     expect(JSON.stringify(result.failed)).not.toContain('private fixture detail');
   });
 
-  it('recognizes the current registration response after a DNS failure', async () => {
+  it('reports DNS failure on the canonical gateway without hitting legacy hosts', async () => {
     const { fetchImpl, calls } = gateway((url) => url.startsWith(VEXON_GATEWAY_BASE_URLS[0])
       ? Object.assign(new Error('DNS failure'), { code: 'EAI_AGAIN' })
       : jsonResponse({ ok: true, created: true, status: 'code-sent' }, { status: 201 }));
-    await expect(registerVexonAccount({ email, fetchImpl })).resolves.toEqual({ status: 'code-sent', created: true });
-    expect(calls).toHaveLength(2);
+    await expect(registerVexonAccount({ email, fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 502, code: 'gateway_unreachable' });
+    expect(calls.map((c) => c.url)).toEqual(['https://api.vexonshop.shop/v1/auth/register']);
   });
 
   for (const [step, run] of operations.slice(1)) {
@@ -516,13 +487,14 @@ describe('Vexon gateway sign-in contract', () => {
     }
   }
 
-  it('can repeat a read-only email check after a timeout, then sends one code', async () => {
+  it('fails cleanly when a read-only email check times out on the single canonical gateway', async () => {
     const { fetchImpl, calls } = gateway((url) => {
       if (url.startsWith(VEXON_GATEWAY_BASE_URLS[0])) return new DOMException('late', 'TimeoutError');
       return url.endsWith('/check-email') ? existing() : jsonResponse({ pending: true });
     });
-    await expect(requestVexonCode({ email, fetchImpl })).resolves.toEqual({ status: 'code-sent' });
-    expect(calls.map(({ url }) => new URL(url).pathname)).toEqual(['/v1/auth/check-email', '/v1/auth/check-email', '/v1/auth/login']);
+    await expect(requestVexonCode({ email, fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 502, code: 'gateway_unreachable' });
+    expect(calls.map((c) => c.url)).toEqual(['https://api.vexonshop.shop/v1/auth/check-email']);
   });
 
   it('does not turn a failed email check into a send on another gateway', async () => {
@@ -633,20 +605,17 @@ describe('refreshVexonProviderModels', () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(calls[0].url).toBe('https://vexonshop.shop/v1/models');
+    expect(calls[0].url).toBe('https://api.vexonshop.shop/v1/models');
     expect(writes[0].providers['vexon-codex'].models['gpt-5-codex'].limit.context).toBe(VEXON_DEFAULT_CONTEXT_TOKENS);
-    expect(writes[0].providers['vexon-codex'].settings.baseURL).toBe('https://vexonshop.shop/v1');
+    expect(writes[0].providers['vexon-codex'].settings.baseURL).toBe('https://api.vexonshop.shop/v1');
   });
 
-  it('falls back to backup gateway URLs during model refresh and updates provider baseURL', async () => {
+  it('refreshes models strictly against api.vexonshop.shop/v1 without legacy fallback', async () => {
     const { fetchImpl, calls } = gateway((url) => {
-      if (url.startsWith('https://vexonshop.shop/') || url.startsWith('https://vexon.luminostech.tech/')) {
+      if (url.startsWith('https://api.vexonshop.shop/')) {
         return new Error('network down');
       }
-      if (url === 'https://api.vexonshop.shop/v1/models') {
-        return jsonResponse({ data: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex' }] });
-      }
-      return jsonResponse({ error: 'boom' }, { status: 500 });
+      return jsonResponse({ data: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex' }] });
     });
 
     const writes = [];
@@ -658,13 +627,9 @@ describe('refreshVexonProviderModels', () => {
       fetchImpl,
     });
 
-    expect(result.ok).toBe(true);
-    expect(calls.map((c) => c.url)).toEqual([
-      'https://vexonshop.shop/v1/models',
-      'https://vexon.luminostech.tech/v1/models',
-      'https://api.vexonshop.shop/v1/models',
-    ]);
-    expect(writes[0].providers['vexon-codex'].settings.baseURL).toBe('https://api.vexonshop.shop/v1');
+    expect(result.ok).toBe(false);
+    expect(calls.map((c) => c.url)).toEqual(['https://api.vexonshop.shop/v1/models']);
+    expect(writes).toEqual([]);
   });
 
   it('refuses a provider that is not a Vexon preset', async () => {
@@ -709,12 +674,17 @@ describe('refreshVexonProviderModels', () => {
 });
 
 describe('Vexon gateway reachability sync', () => {
-  it('skips TLS failures, redirects, and HTML block pages when probing for a reachable gateway', async () => {
+  it('skips TLS failures, redirects, and HTML block pages when probing explicit candidate URLs', async () => {
+    const explicitCandidates = [
+      'https://tls-broken.example/v1',
+      'https://html-block.example/v1',
+      'https://api.vexonshop.shop/v1',
+    ];
     const { fetchImpl, calls } = gateway((url) => {
-      if (url === 'https://vexonshop.shop/v1/pricing') {
+      if (url === 'https://tls-broken.example/v1/pricing') {
         return new Error('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
       }
-      if (url === 'https://vexon.luminostech.tech/v1/pricing') {
+      if (url === 'https://html-block.example/v1/pricing') {
         return new Response('<html>blocked</html>', { status: 200, headers: { 'content-type': 'text/html' } });
       }
       if (url === 'https://api.vexonshop.shop/v1/pricing') {
@@ -723,11 +693,11 @@ describe('Vexon gateway reachability sync', () => {
       return new Response('', { status: 302, headers: { location: 'https://portal.local/' } });
     });
 
-    await expect(probeReachableVexonGateway({ fetchImpl })).resolves.toBe('https://api.vexonshop.shop/v1');
-    expect(calls.map((c) => c.url)).toEqual(VEXON_GATEWAY_BASE_URLS.map((base) => `${base}/pricing`));
+    await expect(probeReachableVexonGateway({ baseURLs: explicitCandidates, fetchImpl })).resolves.toBe('https://api.vexonshop.shop/v1');
+    expect(calls.map((c) => c.url)).toEqual(explicitCandidates.map((base) => `${base}/pricing`));
   });
 
-  it('rewrites known Vexon gateway baseURLs while preserving models and custom provider URLs', () => {
+  it('migrates legacy Vexon gateway baseURLs to api.vexonshop.shop/v1 while preserving models and custom provider URLs', () => {
     const writes = [];
     const config = {
       providers: {
@@ -740,7 +710,7 @@ describe('Vexon gateway reachability sync', () => {
         'vexon-qwen': {
           package: 'aisdk:@ai-sdk/openai-compatible',
           name: 'Vexon Qwen',
-          settings: { baseURL: 'https://vexonshop.shop/v1/' },
+          settings: { baseURL: 'https://vexon.luminostech.tech/v1/' },
         },
         'vexon-anthropic': {
           package: 'aisdk:@ai-sdk/openai-compatible',
@@ -751,7 +721,7 @@ describe('Vexon gateway reachability sync', () => {
     };
 
     const updated = syncVexonGatewayBaseURLs({
-      baseURL: 'https://vexon.luminostech.tech/v1',
+      baseURL: 'https://api.vexonshop.shop/v1',
       readLayers: layersFor('/cfg/opencode.json', config),
       writeLayer: (next, filePath) => writes.push({ next: structuredClone(next), filePath }),
     });
@@ -761,14 +731,14 @@ describe('Vexon gateway reachability sync', () => {
     expect(writes[0].next.providers['vexon-codex']).toEqual({
       package: 'aisdk:@ai-sdk/openai-compatible',
       name: 'Vexon Codex',
-      settings: { baseURL: 'https://vexon.luminostech.tech/v1', timeout: 30_000 },
+      settings: { baseURL: 'https://api.vexonshop.shop/v1', timeout: 30_000 },
       models: { 'gpt-5-codex': { modelID: 'gpt-5-codex', name: 'GPT-5 Codex' } },
     });
-    expect(writes[0].next.providers['vexon-qwen'].settings.baseURL).toBe('https://vexon.luminostech.tech/v1');
+    expect(writes[0].next.providers['vexon-qwen'].settings.baseURL).toBe('https://api.vexonshop.shop/v1');
     expect(writes[0].next.providers['vexon-anthropic'].settings.baseURL).toBe('https://self.example/v1');
   });
 
-  it('switches opencode.json to the fallback gateway when primary fails and leaves it alone when offline', async () => {
+  it('migrates opencode.json from legacy host to api.vexonshop.shop/v1 when reachable and leaves it alone when offline', async () => {
     const config = {
       providers: {
         'vexon-codex': {
@@ -780,9 +750,8 @@ describe('Vexon gateway reachability sync', () => {
     };
 
     const writes = [];
-    const { fetchImpl } = gateway((url) => {
-      if (url === 'https://vexonshop.shop/v1/pricing') return new Error('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
-      if (url === 'https://vexon.luminostech.tech/v1/pricing') return jsonResponse({ currency: 'USD', models: {} });
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url === 'https://api.vexonshop.shop/v1/pricing') return jsonResponse({ currency: 'USD', models: {} });
       return new Error('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
     });
 
@@ -792,9 +761,10 @@ describe('Vexon gateway reachability sync', () => {
       fetchImpl,
     });
 
-    expect(synced).toEqual({ baseURL: 'https://vexon.luminostech.tech/v1', updated: ['vexon-codex'] });
+    expect(calls.map((c) => c.url)).toEqual(['https://api.vexonshop.shop/v1/pricing']);
+    expect(synced).toEqual({ baseURL: 'https://api.vexonshop.shop/v1', updated: ['vexon-codex'] });
     expect(writes).toHaveLength(1);
-    expect(writes[0].providers['vexon-codex'].settings.baseURL).toBe('https://vexon.luminostech.tech/v1');
+    expect(writes[0].providers['vexon-codex'].settings.baseURL).toBe('https://api.vexonshop.shop/v1');
 
     const offlineWrites = [];
     const offline = await ensureReachableVexonGatewayConfig({

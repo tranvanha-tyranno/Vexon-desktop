@@ -125,3 +125,25 @@ jobs:
               --title "Vexon $TAG" \
               --generate-notes
           fi
+
+      - name: Check Winget token configuration
+        id: winget_config
+        if: steps.check_existing.outputs.exists != 'true' && startsWith(github.ref, 'refs/tags/v') && (inputs.arch || 'x64') == 'x64'
+        env:
+          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          if [[ -n "${WINGET_GITHUB_TOKEN:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "WINGET_GITHUB_TOKEN not configured; skipping Winget submission."
+          fi
+
+      - name: Publish to Winget
+        if: steps.winget_config.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: Vexon.Vexon
+          installers-regex: '^Vexon-[0-9].*\.exe$'
+          token: ${{ secrets.WINGET_GITHUB_TOKEN }}
