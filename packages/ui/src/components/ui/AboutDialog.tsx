@@ -221,13 +221,13 @@ export const AboutDialog: React.FC<AboutDialogProps> = ({
                 <span>GitHub</span>
               </a>
               <a
-                href="https://vexonshop.shop"
+                href="https://vexon.ai.vn"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1.5 typography-meta text-muted-foreground hover:text-foreground transition-colors"
               >
                 <Icon name="external-link" className="h-4 w-4" />
-                <span>vexonshop.shop</span>
+                <span>vexon.ai.vn</span>
               </a>
             </div>
           </div>

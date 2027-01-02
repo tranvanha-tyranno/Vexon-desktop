@@ -25,14 +25,14 @@ export interface VexonProviderPreset {
   baseURL: string;
 }
 
-export const VEXON_GATEWAY_BASE_URL = 'https://api.vexonshop.shop/v1';
-export const VEXON_GATEWAY_FALLBACK_BASE_URLS: readonly string[] = [];
+export const VEXON_GATEWAY_BASE_URL = 'https://api.vexon.ai.vn/v1';
+export const VEXON_GATEWAY_FALLBACK_BASE_URLS: readonly string[] = ['https://api.vexonshop.shop/v1'];
 export const VEXON_GATEWAY_BASE_URLS: readonly string[] = [
   VEXON_GATEWAY_BASE_URL,
   ...VEXON_GATEWAY_FALLBACK_BASE_URLS,
 ];
 export const VEXON_LEGACY_GATEWAY_BASE_URLS: readonly string[] = [
-  'https://vexonshop.shop/v1',
+  'https://api.vexonshop.shop/v1', 'https://vexonshop.shop/v1',
   'https://vexon.luminostech.tech/v1',
 ];
 export const VEXON_DEFAULT_CONTEXT_TOKENS = 1_000_000;

@@ -8,7 +8,7 @@ cask "vexon" do
   url "https://github.com/tranvanha-tyranno/Vexon-desktop/releases/download/v#{version}/Vexon-#{version}-mac-#{arch}.dmg"
   name "Vexon"
   desc "Desktop workspace for AI coding agents powered by Vexon"
-  homepage "https://vexonshop.shop"
+  homepage "https://vexon.ai.vn"
 
   livecheck do
     url :url

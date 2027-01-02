@@ -64,7 +64,7 @@ PackageIdentifier: Vexon.Vexon
 PackageVersion: ${args.version}
 PackageLocale: en-US
 Publisher: Vexon
-PublisherUrl: https://vexonshop.shop
+PublisherUrl: https://vexon.ai.vn
 PublisherSupportUrl: https://github.com/tranvanha-tyranno/Vexon-desktop/issues
 PackageName: Vexon
 PackageUrl: https://github.com/tranvanha-tyranno/Vexon-desktop

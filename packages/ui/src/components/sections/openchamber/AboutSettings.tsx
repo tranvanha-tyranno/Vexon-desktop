@@ -38,7 +38,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 
 const GITHUB_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop';
-const WEBSITE_URL = 'https://vexonshop.shop';
+const WEBSITE_URL = 'https://vexon.ai.vn';
 
 const MIN_CHECKING_DURATION = 800;
 
@@ -644,7 +644,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
               className="flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground"
             >
               <Icon name="external-link" className="size-5" />
-              <span>vexonshop.shop</span>
+              <span>vexon.ai.vn</span>
             </a>
           </div>
         </div>
@@ -710,7 +710,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               {[
                 { href: GITHUB_URL, icon: 'github-fill' as const, label: 'GitHub' },
-                { href: WEBSITE_URL, icon: 'external-link' as const, label: 'vexonshop.shop' },
+                { href: WEBSITE_URL, icon: 'external-link' as const, label: 'vexon.ai.vn' },
               ].map((link) => (
                 <a
                   key={link.href}

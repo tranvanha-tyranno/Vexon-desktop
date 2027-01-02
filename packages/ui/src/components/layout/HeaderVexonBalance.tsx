@@ -16,7 +16,7 @@ import { getCurrentIntlLocale } from '@/lib/i18n';
 import { useShallow } from 'zustand/react/shallow';
 
 const BALANCE_TWEEN_MS = 520;
-const VEXON_SHOP_URL = 'https://vexonshop.shop';
+const VEXON_SHOP_URL = 'https://vexon.ai.vn';
 
 const formatTransactionTime = (iso?: string): string | null => {
   if (!iso) return null;
@@ -50,7 +50,7 @@ const HeaderVexonShopButtonComponent: React.FC<{ buttonClassName: string }> = ({
       <button
         type="button"
         onClick={() => void openExternalUrl(VEXON_SHOP_URL)}
-        aria-label="Open vexonshop.shop"
+        aria-label="Open vexon.ai.vn"
         data-vexon-shop-link="true"
         className={cn(
           buttonClassName,
@@ -87,7 +87,7 @@ const HeaderVexonShopButtonComponent: React.FC<{ buttonClassName: string }> = ({
       </button>
     </TooltipTrigger>
     <TooltipContent side="bottom">
-      <span>vexonshop.shop</span>
+      <span>vexon.ai.vn</span>
     </TooltipContent>
   </Tooltip>
 );

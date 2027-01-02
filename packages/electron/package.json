@@ -4,7 +4,7 @@
   "private": true,
   "description": "Electron desktop runtime for Vexon",
   "author": "Vexon",
-  "homepage": "https://vexonshop.shop",
+  "homepage": "https://vexon.ai.vn",
   "type": "module",
   "main": "./dist-bundle/entry.mjs",
   "dependencies": {
