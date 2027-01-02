@@ -74,6 +74,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadBoardI18n } from './leadBoard.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -120,6 +121,15 @@ import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
 export const dict = {
+  'chat.activity.title': 'פעילות בשיחה',
+  'chat.activity.titleMore': 'פעילות בשיחה, עוד {count}',
+  'chat.activity.status': 'פרטי הסטטוס',
+  'chat.activity.permission': 'הרשאה',
+  'chat.activity.question': 'שאלה',
+  'chat.activity.queue': 'בתור: {count}',
+  'chat.activity.jobs': 'בפעולה: {count}',
+  'chat.activity.done': 'נראה שהעבודה הושלמה',
+  'chat.activity.review': 'מוכן לבדיקה',
   'agents.builtin.build': 'פיתוח',
   'agents.builtin.plan': 'תכנון',
   'agents.builtin.general': 'כללי',
@@ -374,8 +384,6 @@ export const dict = {
   'mobile.menu.instances': 'מחשבים',
   'mobile.menu.update': 'עדכון',
   'mobile.menu.settings': 'הגדרות',
-  'mobile.sessions.empty.noProjectsTitle': 'עדיין אין פרויקטים',
-  'mobile.sessions.empty.noProjectsDescription': 'יש להוסיף פרויקט כדי להתחיל לשוחח עם הקוד.',
   'mobile.sessions.newChat': 'צ\'אט חדש',
   'mobile.sessions.editOrder': 'סדר מחדש את הפרויקטים',
   'mobile.sessions.doneEditing': 'סיום',
@@ -622,8 +630,7 @@ export const dict = {
   'sessions.sidebar.footer.actions.updateApp': 'עדכן את האפליקציה',
   'sessions.sidebar.empty.noSessions.title': 'אין עדיין הפעלות',
   'sessions.sidebar.empty.noSessions.description': 'אפשר ליצור את ההפעלה הראשונה כדי להתחיל לכתוב קוד.',
-  'sessions.sidebar.empty.noProjects.title': 'אין עדיין פרויקטים',
-  'sessions.sidebar.empty.noProjects.description': 'הוסיפו פרויקט כדי להתחיל לתכנת.',
+  'sessions.sidebar.empty.noProjects.description': 'יש לבחור תיקייה עם הקוד שלך.',
   'sessions.sidebar.empty.noMatches.title': 'אין הפעלות תואמות',
   'sessions.sidebar.empty.noMatches.description': 'אפשר לנסות כותרת או ענף אחרים.',
   'sessions.sidebar.activity.chatsTitle': 'צ\'אטים',
@@ -1818,6 +1825,9 @@ export const dict = {
   'chat.prWatch.status.failed': 'בדיקה נכשלה',
   'chat.prWatch.status.waking': 'מעיר את הסוכן',
   'chat.prWatch.actions.stop': 'הפסקת מעקב',
+  'chat.prWatch.status.open': 'אין תוצאות בדיקה',
+  'chat.prWatch.status.unknown': 'ממתין לתוצאה הראשונה',
+  'chat.prWatch.actions.stopOne': 'הפסקת מעקב אחר {reference}',
   'chat.prWatch.actions.stopAll': 'עצור הכול',
   'chat.prWatch.toast.stopFailed': 'לא ניתן להגיע לשרת כדי להפסיק את המעקב. נסה שוב.',
   'chat.extensionWait.title': 'ממתין: {title}',
@@ -3420,6 +3430,7 @@ export const dict = {
   'chat.permissionCard.summary.grep': 'חיפוש בתוכן קבצים',
   'chat.permissionCard.summary.webfetch': 'פתיחת דף אינטרנט',
   'chat.permissionCard.summary.websearch': 'חיפוש באינטרנט',
+  'chat.tool.readSkill': 'קריאת מיומנות',
   'chat.permissionCard.summary.skill': 'טעינת מיומנות',
   'chat.permissionCard.summary.tool': 'שימוש ב-{tool}',
   'chat.permissionCard.summary.inPath': 'ב-{path}',
@@ -3723,6 +3734,7 @@ export const dict = {
   ...worktreeArchiveI18n.he,
   ...operatorChildrenI18n.he,
   ...leadI18n.he,
+  ...leadBoardI18n.he,
   ...squadI18n.he,
   ...syncedItemsI18n.he,
   ...omniSearchI18n.he,
