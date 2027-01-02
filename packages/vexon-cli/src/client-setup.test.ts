@@ -231,6 +231,7 @@ describe('setupClientWithVexonKey and multi-client config writers', () => {
       apiKey: 'sk-vexon-anth-1234',
       baseUrl: 'https://api.vexon.ai.vn/v1',
       paths,
+      env: {},
       dryRun: true,
     });
     expect(dry.ok).toBe(true);
@@ -241,6 +242,7 @@ describe('setupClientWithVexonKey and multi-client config writers', () => {
       apiKey: 'sk-vexon-anth-1234',
       baseUrl: 'https://api.vexon.ai.vn/v1',
       paths,
+      env: {},
       model: 'claude-sonnet-4-6',
     });
     expect(claude.ok).toBe(true);
@@ -254,6 +256,7 @@ describe('setupClientWithVexonKey and multi-client config writers', () => {
       apiKey: 'sk-vexon-codex-5555',
       baseUrl: 'https://api.vexon.ai.vn/v1',
       paths,
+      env: {},
       group: 'codex',
     });
     expect(opencode.ok).toBe(true);
@@ -267,6 +270,7 @@ describe('setupClientWithVexonKey and multi-client config writers', () => {
       apiKey: 'sk-vexon-gem-7777',
       baseUrl: 'https://api.vexon.ai.vn/v1',
       paths,
+      env: {},
     });
     expect(gemini.ok).toBe(true);
     const geminiEnv = fs.readFileSync(path.join(homeDir, '.gemini', '.env'), 'utf8');
@@ -278,6 +282,7 @@ describe('setupClientWithVexonKey and multi-client config writers', () => {
       apiKey: 'sk-vexon-aid-8888',
       baseUrl: 'https://api.vexon.ai.vn/v1',
       paths,
+      env: {},
     });
     expect(aider.ok).toBe(true);
     const aiderYml = fs.readFileSync(path.join(homeDir, '.aider.conf.yml'), 'utf8');
