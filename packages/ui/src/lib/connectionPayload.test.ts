@@ -315,7 +315,7 @@ describe('pairing payload headers', () => {
     });
     expect(parsePairingConnectionPayload(encodePairingConnectionPayload(payload))?.headers).toEqual(payload.headers);
     const compact = encodeCompactPairingConnectionPayload(payload);
-    expect(compact.startsWith('openchamber://connect?v=2&p=')).toBe(true);
+    expect(compact.startsWith('vexon://connect?v=2&p=')).toBe(true);
     expect(parsePairingConnectionPayload(compact)?.headers).toEqual(payload.headers);
   });
 

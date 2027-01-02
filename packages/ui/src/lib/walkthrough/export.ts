@@ -301,7 +301,7 @@ const htmlNavigation = (doc: ExportDocument) => {
     chapter.stops.map(stop => `<a href="#step-${stop.position}"><span class="num">${stop.position}</span><bdi>${escapeHtml(stop.title)}</bdi></a>`).join('')
   ).join('');
   const mark = OPEN_CHAMBER_LOGO_ART;
-  return `<nav><a class="brand" href="#top"><svg aria-hidden="true" width="24" height="24" viewBox="-52 -52 104 104" fill="none" stroke="currentColor" stroke-width="4"><path d="${[...mark.shell, ...mark.tiers].join(' ')}"/></svg>OpenChamber</a>
+  return `<nav><a class="brand" href="#top"><svg aria-hidden="true" width="24" height="24" viewBox="-52 -52 104 104" fill="none"><path d="${mark.combinedPath}" fill="currentColor" fill-rule="evenodd"/></svg>Vexon</a>
     ${doc.story.length ? `<a class="section" href="#story">${escapeHtml(doc.labels.story)}</a>` : ''}
     <a class="section" href="#code">${escapeHtml(doc.labels.code)}</a>
     ${links}${doc.uncovered ? `<a class="chapter" href="#other">${escapeHtml(doc.uncovered.title)}</a>` : ''}</nav>`;
