@@ -34,6 +34,12 @@ const VEXON_COMMANDS = new Set([
   'status',
   'models',
   'balance',
+  'keys',
+  'profile',
+  'setup',
+  'config',
+  'download',
+  'desktop',
   'doctor',
   'update',
   'help',
@@ -59,14 +65,15 @@ export async function runCli(argv: readonly string[], deps: RunCliDeps = {}): Pr
   const isTty = deps.isTty ?? Boolean(process.stdout.isTTY && process.stdin.isTTY);
   const now = deps.now ?? new Date();
   const paths = resolveVexonPaths(env, deps.homeDir);
-  const lang = resolveLang(undefined, env);
-  const messages = getMessages(lang);
 
   env.VEXON_CODING_AGENT_DIR = paths.agentDir;
   if (!env.PI_SKIP_VERSION_CHECK) {
     env.PI_SKIP_VERSION_CHECK = '1';
   }
   repairVexonAgentFiles(paths);
+  const config = readConfig(paths);
+  const lang = resolveLang(undefined, env, config.lang);
+  const messages = getMessages(lang);
 
   const first = argv[0];
   if (first === '--help' || first === '-h' || first === '--version' || first === '-v') {
@@ -82,7 +89,6 @@ export async function runCli(argv: readonly string[], deps: RunCliDeps = {}): Pr
 
   const piArgs = argv.map((arg) => (arg === '--help-all' ? '--help' : arg));
 
-  const config = readConfig(paths);
   const summary = readSyncedVexonSummary(paths);
   const needsLogin = !hasVexonCredentials(config) || summary.modelCount === 0;
 

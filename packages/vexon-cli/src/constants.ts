@@ -26,12 +26,12 @@ function readCliVersion(): string {
     if (parent === dir) break;
     dir = parent;
   }
-  return '1.3.1';
+  return '1.4.0';
 }
 
 export const CLI_VERSION = readCliVersion();
 
-export const VEXON_DEFAULT_BASE_URL = 'https://api.vexonshop.shop/v1';
+export const VEXON_DEFAULT_BASE_URL = 'https://api.vexon.ai.vn/v1';
 
 export const VEXON_FALLBACK_BASE_URLS: readonly string[] = [];
 
@@ -41,12 +41,26 @@ export const VEXON_GATEWAY_BASE_URLS: readonly string[] = [
 ];
 
 export const VEXON_LEGACY_BASE_URLS: readonly string[] = [
+  'https://api.vexonshop.shop/v1',
   'https://vexonshop.shop/v1',
   'https://vexon.luminostech.tech/v1',
 ];
 
-export const VEXON_DASHBOARD_URL = 'https://vexonshop.shop';
-export const VEXON_KEYS_URL = 'https://vexonshop.shop/dashboard/keys';
+export const VEXON_DEFAULT_MCP_URL = 'https://api.vexon.ai.vn/mcp';
+export const VEXON_FALLBACK_MCP_URLS: readonly string[] = [];
+export const VEXON_LEGACY_MCP_URLS: readonly string[] = [
+  'https://api.vexonshop.shop/mcp',
+  'https://vexonshop.shop/mcp',
+  'https://vexon.luminostech.tech/mcp',
+];
+export const VEXON_MCP_PROTOCOL_VERSION = '2025-03-26';
+
+export const VEXON_DESKTOP_GITHUB_REPO = 'tranvanha-tyranno/Vexon-desktop';
+export const VEXON_DESKTOP_RELEASES_API_URL = `https://api.github.com/repos/${VEXON_DESKTOP_GITHUB_REPO}/releases`;
+export const VEXON_DESKTOP_RELEASES_PAGE_URL = `https://github.com/${VEXON_DESKTOP_GITHUB_REPO}/releases`;
+
+export const VEXON_DASHBOARD_URL = 'https://vexon.ai.vn';
+export const VEXON_KEYS_URL = 'https://vexon.ai.vn/dashboard/keys';
 export const NPM_PACKAGE_NAME = 'vexon-cli';
 export const NPM_REGISTRY_URL = 'https://registry.npmjs.org/vexon-cli';
 

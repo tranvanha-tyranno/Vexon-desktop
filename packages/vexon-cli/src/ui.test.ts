@@ -77,7 +77,7 @@ describe('vexon-cli ui helpers', () => {
         subtitle: 'v1.3.2',
         lines: [
           `${palette.success('● Signed in')} with a very long status line that should clamp safely`,
-          `${palette.dim('Gateway')} ${palette.accent('https://api.vexonshop.shop/v1')}`,
+          `${palette.dim('Gateway')} ${palette.accent('https://api.vexon.ai.vn/v1')}`,
         ],
         width,
         borderColor: palette.border,
@@ -160,9 +160,9 @@ describe('vexon-cli ui helpers', () => {
 
       const dashboardLines = renderDashboardLines(
         {
-          account: 'dev@vexonshop.shop',
+          account: 'dev@vexon.ai.vn',
           signedIn: true,
-          gatewayHost: 'api.vexonshop.shop/v1',
+          gatewayHost: 'api.vexon.ai.vn/v1',
           balance: {
             balance: 14.82,
             currency: 'USD',
@@ -180,8 +180,8 @@ describe('vexon-cli ui helpers', () => {
           sessionCost: 0.042,
           toolCalls: 6,
           providers: [
-            { id: 'vexon-codex', name: 'Vexon Codex', baseUrl: 'https://api.vexonshop.shop/v1', modelCount: 12, models: [] },
-            { id: 'vexon-anthropic', name: 'Vexon Anthropic', baseUrl: 'https://api.vexonshop.shop/v1', modelCount: 13, models: [] },
+            { id: 'vexon-codex', name: 'Vexon Codex', baseUrl: 'https://api.vexon.ai.vn/v1', modelCount: 12, models: [] },
+            { id: 'vexon-anthropic', name: 'Vexon Anthropic', baseUrl: 'https://api.vexon.ai.vn/v1', modelCount: 13, models: [] },
           ],
         },
         width,

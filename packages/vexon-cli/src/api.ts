@@ -103,13 +103,15 @@ const RegisterAckSchema = z.object({
   created: z.boolean().optional(),
 });
 
+const OptionalBalanceStringSchema = z.string().trim().min(1).optional().catch(undefined);
+
 const VerifyAckSchema = z.object({
   keys: z.record(z.string(), z.string()),
+  token: OptionalBalanceStringSchema, sessionToken: OptionalBalanceStringSchema, session_token: OptionalBalanceStringSchema,
+  accessToken: OptionalBalanceStringSchema, access_token: OptionalBalanceStringSchema,
 });
 
-const NpmRegistrySchema = z.object({
-  'dist-tags': z.record(z.string(), z.string()),
-});
+const NpmRegistrySchema = z.object({ 'dist-tags': z.record(z.string(), z.string()) });
 
 const BalanceNumberSchema = z.union([
   z.number().finite(),
@@ -117,7 +119,6 @@ const BalanceNumberSchema = z.union([
 ]);
 
 const OptionalBalanceNumberSchema = BalanceNumberSchema.optional().catch(undefined);
-const OptionalBalanceStringSchema = z.string().trim().min(1).optional().catch(undefined);
 
 const BalanceTransactionSchema = z.object({
   id: OptionalBalanceStringSchema,
@@ -304,14 +305,14 @@ export function normalizeBaseUrl(url: string): string {
 export function buildBaseUrlCandidates(preferredBaseUrl?: string): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
-  const push = (value: string | undefined) => {
+  const push = (value: string | undefined, canonicalize = false) => {
     if (!value) return;
-    const normalized = normalizeBaseUrl(value);
+    const normalized = canonicalize ? normalizeBaseUrl(value) : value.trim().replace(/\/+$/, '');
     if (!normalized || seen.has(normalized)) return;
     seen.add(normalized);
     result.push(normalized);
   };
-  push(preferredBaseUrl);
+  push(preferredBaseUrl, true);
   for (const fallback of VEXON_GATEWAY_BASE_URLS) {
     push(fallback);
   }
@@ -710,7 +711,7 @@ export async function verifyOtpCode(params: {
   baseUrl?: string;
   fetchImpl?: FetchFn;
   timeoutMs?: number;
-}): Promise<{ ok: true; baseUrl: string; keys: Record<string, string> } | { ok: false; error: string }> {
+}): Promise<{ ok: true; baseUrl: string; keys: Record<string, string>; sessionToken?: string } | { ok: false; error: string }> {
   const email = params.email.trim().toLowerCase();
   const code = params.code.trim();
   if (!VEXON_EMAIL_RE.test(email)) {
@@ -745,7 +746,9 @@ export async function verifyOtpCode(params: {
       if (!parsed.success || Object.keys(parsed.data.keys).length === 0) {
         return { ok: false, error: 'Gateway returned no API keys' };
       }
-      return { ok: true, baseUrl, keys: parsed.data.keys };
+      const d = parsed.data;
+      const sessionToken = d.sessionToken ?? d.session_token ?? d.accessToken ?? d.access_token ?? d.token;
+      return sessionToken ? { ok: true, baseUrl, keys: d.keys, sessionToken } : { ok: true, baseUrl, keys: d.keys };
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }

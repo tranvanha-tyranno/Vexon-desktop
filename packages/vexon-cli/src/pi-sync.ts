@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { SyncedVexonProvider } from './api.js';
-import { canonicalizeGatewayBaseUrl, readConfig, writeConfig } from './config.js';
+import { canonicalizeGatewayBaseUrl, canonicalizeMcpUrl, readConfig, writeConfig } from './config.js';
 import { VEXON_DEFAULT_BASE_URL, VEXON_DEFAULT_CONTEXT_WINDOW, VEXON_DEFAULT_MAX_TOKENS } from './constants.js';
 import { readTextIfExists, writeFileAtomic } from './fs-utils.js';
 import type { VexonPaths } from './paths.js';
@@ -274,12 +274,22 @@ export function repairVexonAgentFiles(paths: VexonPaths): boolean {
   let repaired = false;
 
   const config = readConfig(paths);
+  const configPatch: Partial<typeof config> = {};
   if (config.baseUrl) {
     const canonical = canonicalizeGatewayBaseUrl(config.baseUrl);
     if (canonical && canonical !== config.baseUrl) {
-      writeConfig(paths, { baseUrl: canonical });
-      repaired = true;
+      configPatch.baseUrl = canonical;
     }
+  }
+  if (config.mcpUrl) {
+    const canonicalMcp = canonicalizeMcpUrl(config.mcpUrl);
+    if (canonicalMcp && canonicalMcp !== config.mcpUrl) {
+      configPatch.mcpUrl = canonicalMcp;
+    }
+  }
+  if (Object.keys(configPatch).length > 0) {
+    writeConfig(paths, configPatch);
+    repaired = true;
   }
 
   const existingProviders = readExistingProviders(paths.modelsFile);

@@ -1,7 +1,11 @@
 export type Lang = 'vi' | 'en';
 
-export function resolveLang(flagLang?: string, env: NodeJS.ProcessEnv = process.env): Lang {
-  const candidate = (flagLang ?? env.VEXON_LANG ?? 'vi').trim().toLowerCase();
+export function resolveLang(
+  flagLang?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  configLang?: Lang,
+): Lang {
+  const candidate = (flagLang ?? env.VEXON_LANG ?? configLang ?? 'vi').trim().toLowerCase();
   return candidate === 'en' ? 'en' : 'vi';
 }
 

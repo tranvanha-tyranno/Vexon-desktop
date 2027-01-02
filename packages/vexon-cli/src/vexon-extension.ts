@@ -13,6 +13,7 @@ import { readConfig, resolveEffectiveApiKey, resolveEffectiveBaseUrl, writeConfi
 import { CLI_VERSION } from './constants.js';
 import type { VexonPaths } from './paths.js';
 import { isVexonProviderId, readSyncedVexonSummary, syncVexonToPiAgentDir } from './pi-sync.js';
+import { registerVexonTools } from './vexon-tools.js';
 import {
   formatDuration,
   formatTokens,
@@ -113,6 +114,9 @@ function describeToolActivity(toolName: string, args: unknown): string {
   if (toolName === 'grep') return 'Searching code';
   if (toolName === 'find') return 'Finding files';
   if (toolName === 'ls') return filePath ? `Listing ${filePath}` : 'Listing directory';
+  if (toolName === 'vexon_account_keys') return 'Querying Vexon MCP account & keys';
+  if (toolName === 'vexon_setup_client') return 'Configuring AI client with Vexon';
+  if (toolName === 'vexon_download_desktop') return 'Downloading latest Vexon Desktop / Android';
   return `Running ${toolName}`;
 }
 
@@ -120,6 +124,9 @@ const PALETTE_ITEMS: readonly CommandPaletteItem[] = [
   { id: 'models', label: 'Models & Pricing', description: 'Search and switch model with prices', shortcut: '/vexon-models' },
   { id: 'thinking', label: 'Thinking Level', description: 'Change reasoning effort', shortcut: '/vexon-thinking' },
   { id: 'dashboard', label: 'Dashboard & Balance', description: 'Account, balance, session telemetry', shortcut: '/vexon-balance' },
+  { id: 'setup', label: 'Setup AI Client', description: 'Auto-configure Codex, Claude, OpenCode...', shortcut: '/vexon-setup' },
+  { id: 'keys', label: 'Keys & Profile (MCP)', description: 'Inspect account keys and expiry times', shortcut: '/vexon-keys' },
+  { id: 'download', label: 'Download Desktop / Android', description: 'Download latest Vexon Desktop or Android APK installer', shortcut: '/vexon-download' },
   { id: 'sync', label: 'Sync Models', description: 'Refresh models and pricing from gateway', shortcut: '/vexon-sync' },
   { id: 'theme', label: 'Toggle Theme', description: 'Switch between dark and light theme', shortcut: '/vexon-theme' },
   { id: 'compact', label: 'Compact Context', description: 'Summarize session to free tokens', shortcut: '/compact' },
@@ -130,6 +137,8 @@ export function createVexonExtension(options: VexonExtensionOptions): ExtensionF
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
   return (pi) => {
+    const featureActions = registerVexonTools(pi, { paths: options.paths, fetchImpl });
+
     let activeModel: ActiveModelRef | undefined;
     let thinkingLevel: ThinkingLevel = 'off';
     let balance: VexonBalanceSnapshot | null = null;
@@ -352,6 +361,7 @@ export function createVexonExtension(options: VexonExtensionOptions): ExtensionF
         baseUrl: verified.baseUrl,
         keys: verified.keys,
         apiKey: primaryKey,
+        sessionToken: verified.sessionToken,
       });
       const discovered = await discoverAllVexonProviders({
         keys: verified.keys,
@@ -427,6 +437,9 @@ export function createVexonExtension(options: VexonExtensionOptions): ExtensionF
       if (picked === 'models') await runModelPickerAction(ctx);
       else if (picked === 'thinking') await runThinkingAction(ctx);
       else if (picked === 'dashboard') await runDashboardAction(ctx);
+      else if (picked === 'setup') await featureActions.runSetupAction(ctx);
+      else if (picked === 'keys') await featureActions.runKeysAction(ctx);
+      else if (picked === 'download') await featureActions.runDownloadDesktopAction(ctx);
       else if (picked === 'sync') await runSyncAction(ctx);
       else if (picked === 'theme') runThemeAction(ctx);
       else if (picked === 'compact') ctx.compact();

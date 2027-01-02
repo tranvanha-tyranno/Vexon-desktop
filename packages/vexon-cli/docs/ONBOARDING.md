@@ -22,9 +22,13 @@ On first launch, enter your email and the 6-digit OTP sent to your inbox. Vexon 
 vexon status
 vexon models
 vexon sync
+vexon config
+vexon setup list
+vexon download android
 vexon doctor
+vexon update --install
 vexon -p "Summarize src/index.ts"
 vexon -c
 ```
 
-Inside the TUI: `/model`, `/resume`, `/vexon-status`, `/vexon-sync`, `/vexon-login`.
+Inside the TUI: `/vexon` (`Alt+V`), `/model`, `/resume`, `/vexon-status`, `/vexon-setup`, `/vexon-keys`, `/vexon-download [android]`, `/vexon-sync`, `/vexon-login`.

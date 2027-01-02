@@ -99,7 +99,8 @@ export function renderCommandPaletteLines(
   }
 
   lines.push(renderHorizontalRule(innerWidth, (s) => theme.fg('borderMuted', s)));
-  lines.push(theme.fg('dim', '↑↓ move · 1-7 jump · Enter run · Esc close'));
+  const maxJump = Math.min(9, items.length);
+  lines.push(theme.fg('dim', `↑↓ move · 1-${maxJump} jump · Enter run · Esc close`));
 
   return renderBox({
     title: '◆ VEXON Palette',

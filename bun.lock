@@ -374,7 +374,7 @@
     },
     "packages/vexon-cli": {
       "name": "vexon-cli",
-      "version": "1.3.3",
+      "version": "1.4.0",
       "bin": {
         "vexon": "bin/vexon.mjs",
         "vexon-cli": "bin/vexon.mjs",

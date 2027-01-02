@@ -1,11 +1,11 @@
 {
   "name": "vexon-cli",
-  "version": "1.3.3",
+  "version": "1.4.0",
   "description": "Vexon AI coding agent CLI harness for the terminal",
   "private": false,
   "type": "module",
   "license": "MIT",
-  "homepage": "https://vexonshop.shop",
+  "homepage": "https://vexon.ai.vn",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/tranvanha-tyranno/Vexon-desktop.git",

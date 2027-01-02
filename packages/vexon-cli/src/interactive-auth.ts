@@ -101,6 +101,7 @@ export async function promptEmailOtpLogin(
     baseUrl: verified.baseUrl,
     keys: verified.keys,
     apiKey: primaryKey,
+    sessionToken: verified.sessionToken,
     lang: ctx.lang,
   }, ctx.now);
 

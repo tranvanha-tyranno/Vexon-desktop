@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   compareSemver,
   discoverAllVexonProviders,
@@ -10,6 +11,7 @@ import {
   verifyOtpCode,
   type FetchFn,
 } from './api.js';
+import { detectLocalClients } from './client-setup.js';
 import {
   hasVexonCredentials,
   maskApiKey,
@@ -17,13 +19,22 @@ import {
   resetConfig,
   resolveEffectiveApiKey,
   resolveEffectiveBaseUrl,
+  resolveEffectiveMcpUrl,
   validateApiKey,
   validateBaseUrl,
   writeConfig,
 } from './config.js';
-import { CLI_VERSION, EXIT_CODE, NPM_PACKAGE_NAME, VEXON_DEFAULT_BASE_URL, VEXON_KEYS_URL } from './constants.js';
+import {
+  CLI_VERSION,
+  EXIT_CODE,
+  NPM_PACKAGE_NAME,
+  VEXON_DASHBOARD_URL,
+  VEXON_DEFAULT_BASE_URL,
+  VEXON_KEYS_URL,
+} from './constants.js';
 import type { Lang, Messages } from './i18n.js';
 import { promptEmailOtpLogin } from './interactive-auth.js';
+import { fetchUserAccountViaMcp } from './mcp-client.js';
 import type { VexonPaths } from './paths.js';
 import { clearVexonFromPiAgentDir, readSyncedVexonSummary, syncVexonToPiAgentDir } from './pi-sync.js';
 import {
@@ -39,6 +50,7 @@ import {
   visibleWidth,
   type Palette,
 } from './ui.js';
+import { runVexonFeatureCommand } from './vexon-feature-commands.js';
 
 export interface CommandRuntime {
   paths: VexonPaths;
@@ -57,9 +69,24 @@ interface ParsedSubFlags {
   code: string | undefined;
   key: string | undefined;
   baseUrl: string | undefined;
+  mcpUrl: string | undefined;
+  query: string | undefined;
+  keyId: string | undefined;
+  provider: string | undefined;
+  model: string | undefined;
+  wireApi: 'responses' | 'chat' | undefined;
+  platform: string | undefined;
+  arch: string | undefined;
+  dir: string | undefined;
   channel: string;
   json: boolean;
   offline: boolean;
+  dryRun: boolean;
+  check: boolean;
+  install: boolean;
+  includeInactive: boolean;
+  allowExpired: boolean;
+  positionals: string[];
 }
 
 function parseSubFlags(argv: readonly string[]): ParsedSubFlags {
@@ -68,14 +95,34 @@ function parseSubFlags(argv: readonly string[]): ParsedSubFlags {
     code: undefined,
     key: undefined,
     baseUrl: undefined,
+    mcpUrl: undefined,
+    query: undefined,
+    keyId: undefined,
+    provider: undefined,
+    model: undefined,
+    wireApi: undefined,
+    platform: undefined,
+    arch: undefined,
+    dir: undefined,
     channel: 'latest',
     json: false,
     offline: false,
+    dryRun: false,
+    check: false,
+    install: false,
+    includeInactive: false,
+    allowExpired: false,
+    positionals: [],
   };
   for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
+    const token = argv[i] ?? '';
     if (token === '--json') flags.json = true;
     else if (token === '--offline') flags.offline = true;
+    else if (token === '--dry-run') flags.dryRun = true;
+    else if (token === '--check') flags.check = true;
+    else if (token === '--install' || token === '--apply') flags.install = true;
+    else if (token === '--all' || token === '--include-inactive') flags.includeInactive = true;
+    else if (token === '--allow-expired') flags.allowExpired = true;
     else if ((token === '--email' || token === '-e') && argv[i + 1]) {
       flags.email = argv[i + 1];
       i += 1;
@@ -88,9 +135,39 @@ function parseSubFlags(argv: readonly string[]): ParsedSubFlags {
     } else if (token === '--base-url' && argv[i + 1]) {
       flags.baseUrl = argv[i + 1];
       i += 1;
+    } else if (token === '--mcp-url' && argv[i + 1]) {
+      flags.mcpUrl = argv[i + 1];
+      i += 1;
+    } else if ((token === '--query' || token === '-q' || token === '--key-query') && argv[i + 1]) {
+      flags.query = argv[i + 1];
+      i += 1;
+    } else if (token === '--key-id' && argv[i + 1]) {
+      flags.keyId = argv[i + 1];
+      i += 1;
+    } else if (token === '--provider' && argv[i + 1]) {
+      flags.provider = argv[i + 1];
+      i += 1;
+    } else if (token === '--model' && argv[i + 1]) {
+      flags.model = argv[i + 1];
+      i += 1;
+    } else if (token === '--wire-api' && argv[i + 1]) {
+      const val = argv[i + 1]?.trim().toLowerCase();
+      if (val === 'responses' || val === 'chat') flags.wireApi = val;
+      i += 1;
+    } else if ((token === '--os' || token === '--platform') && argv[i + 1]) {
+      flags.platform = argv[i + 1];
+      i += 1;
+    } else if (token === '--arch' && argv[i + 1]) {
+      flags.arch = argv[i + 1];
+      i += 1;
+    } else if ((token === '--dir' || token === '--out') && argv[i + 1]) {
+      flags.dir = argv[i + 1];
+      i += 1;
     } else if (token === '--channel' && argv[i + 1]) {
       flags.channel = argv[i + 1] ?? 'latest';
       i += 1;
+    } else if (!token.startsWith('-')) {
+      flags.positionals.push(token);
     }
   }
   return flags;
@@ -152,11 +229,15 @@ export function renderVexonHelp(useColor = false, width = 84): string {
     formatEntry('vexon login -k <key>', 'Sign in with a Vexon API key (CI/scripts)'),
     formatEntry('vexon sync', 'Refresh models and pricing from Vexon Gateway'),
     formatEntry('vexon balance [--json]', 'Show live Vexon credit balance and transactions'),
+    formatEntry('vexon keys [--query <q>]', 'Read your Vexon profile, keys & expiry via MCP (user scope)'),
+    formatEntry('vexon setup <client>', 'Auto-configure codex, claude, opencode, gemini, aider'),
+    formatEntry('vexon config [subcommand]', 'Show config or set-lang/set-base-url/set-mcp-url'),
+    formatEntry('vexon download [android]', 'Download latest Vexon Desktop or Android APK'),
     formatEntry('vexon status [--json]', 'Show signed-in account and synced model counts'),
     formatEntry('vexon models [--json]', 'List synced Vexon models with context and pricing'),
-    formatEntry('vexon doctor [--offline]', 'Check Node version, auth, gateway, and agent files'),
+    formatEntry('vexon doctor [--offline]', 'Check Node, auth, gateway, MCP, and local clients'),
     formatEntry('vexon logout', 'Clear Vexon credentials and model entries'),
-    formatEntry('vexon update [--check]', 'Check npm registry for newer vexon-cli version'),
+    formatEntry('vexon update [--install]', 'Check npm or install the latest vexon-cli version'),
     '',
     palette.bold('CODING AGENT OPTIONS'),
     formatEntry('-p, --print', 'Non-interactive mode: run prompt and exit'),
@@ -176,6 +257,9 @@ export function renderVexonHelp(useColor = false, width = 84): string {
     formatEntry('/vexon  (Alt+V)', 'Open interactive Vexon Command Palette'),
     formatEntry('/vexon-models', 'Searchable model & pricing picker'),
     formatEntry('/vexon-balance', 'Dashboard with live balance & session stats'),
+    formatEntry('/vexon-setup [client]', 'Auto-configure Codex, Claude, OpenCode, Gemini, Aider'),
+    formatEntry('/vexon-keys [query]', 'Inspect account keys & expiry times via MCP'),
+    formatEntry('/vexon-download [os]', 'Download latest Vexon Desktop or Android APK'),
     formatEntry('/vexon-thinking [level]', 'Change reasoning thinking level'),
     formatEntry('/vexon-theme [dark|light]', 'Switch or toggle Vexon TUI theme'),
     formatEntry('/vexon-status', 'Open account & session dashboard'),
@@ -184,7 +268,7 @@ export function renderVexonHelp(useColor = false, width = 84): string {
     formatEntry('/model', 'Built-in model switcher'),
     formatEntry('/resume', 'Switch or resume a session'),
     '',
-    `${palette.dim('Dashboard: ')}${palette.accent(VEXON_KEYS_URL)}`,
+    `${palette.dim('Dashboard: ')}${palette.accent(VEXON_DASHBOARD_URL)}  ${palette.dim('Keys: ')}${palette.accent(VEXON_KEYS_URL)}`,
   ].join('\n') + '\n';
 }
 
@@ -242,7 +326,14 @@ export async function runVexonCommand(
         return EXIT_CODE.ERROR;
       }
       const email = flags.email.trim().toLowerCase();
-      writeConfig(rt.paths, { email, baseUrl: verified.baseUrl, keys: verified.keys, apiKey: primaryKey, lang: rt.lang }, rt.now);
+      writeConfig(rt.paths, {
+        email,
+        baseUrl: verified.baseUrl,
+        keys: verified.keys,
+        apiKey: primaryKey,
+        sessionToken: verified.sessionToken,
+        lang: rt.lang,
+      }, rt.now);
       const discovered = await discoverAllVexonProviders({ keys: verified.keys, baseUrl: verified.baseUrl, fetchImpl: rt.fetchImpl });
       const sync = syncVexonToPiAgentDir(rt.paths, discovered.providers);
       if (flags.json) {
@@ -424,6 +515,11 @@ export async function runVexonCommand(
     return EXIT_CODE.OK;
   }
 
+  const featureExit = await runVexonFeatureCommand(command, flags, config, rt, palette, cardWidth);
+  if (featureExit !== null) {
+    return featureExit;
+  }
+
   if (command === 'models') {
     const summary = readSyncedVexonSummary(rt.paths);
     if (flags.json) {
@@ -468,9 +564,28 @@ export async function runVexonCommand(
   if (command === 'doctor') {
     const summary = readSyncedVexonSummary(rt.paths);
     const signedIn = hasVexonCredentials(config);
+    const mcpUrl = resolveEffectiveMcpUrl(config, flags.mcpUrl);
     const gateway = flags.offline
       ? { ok: true as const, baseUrl, latencyMs: 0, offline: true }
       : { ...(await probeGateway({ preferredBaseUrl: baseUrl, fetchImpl: rt.fetchImpl })), offline: false };
+    const mcp = !signedIn || flags.offline
+      ? { url: mcpUrl, reachable: false, skipped: true as const, error: undefined as string | undefined }
+      : await (async () => {
+        const snapshot = await fetchUserAccountViaMcp({
+          config,
+          mcpUrl: flags.mcpUrl,
+          fetchImpl: rt.fetchImpl,
+          now: rt.now,
+        });
+        return {
+          url: snapshot.mcpUrl ?? mcpUrl,
+          reachable: snapshot.mcpReachable,
+          skipped: false as const,
+          error: snapshot.mcpReachable ? undefined : snapshot.mcpError,
+        };
+      })();
+    const clients = detectLocalClients(rt.paths);
+    const legacyClients = clients.filter((c) => c.usesLegacyDomain);
     const healthy = signedIn && summary.modelCount > 0 && gateway.ok;
     const payload = {
       ok: healthy,
@@ -480,6 +595,8 @@ export async function runVexonCommand(
       email: config.email,
       baseUrl,
       gateway,
+      mcp,
+      clients,
       agentDir: rt.paths.agentDir,
       providerCount: summary.providerCount,
       modelCount: summary.modelCount,
@@ -487,22 +604,36 @@ export async function runVexonCommand(
     if (flags.json) emitJson(rt, payload);
     else {
       const okMark = palette.success('✓');
+      const warnMark = palette.warning('!');
       const failMark = palette.error('✕');
       const gatewayDetail = gateway.ok
         ? gateway.offline
           ? `${palette.dim('offline check skipped')} ${palette.accent(`(${gateway.baseUrl})`)}`
           : `${palette.success(rt.messages.gatewayOnline)} ${palette.dim(`(${gateway.latencyMs}ms)`)} ${palette.accent(gateway.baseUrl)}`
         : `${palette.error(rt.messages.gatewayOffline)}: ${gateway.error}`;
+      const mcpDetail = mcp.skipped
+        ? `${palette.dim(flags.offline ? 'offline check skipped' : 'sign in first')} ${palette.accent(`(${mcp.url})`)}`
+        : mcp.reachable
+          ? `${palette.success('reachable')} ${palette.accent(mcp.url)}`
+          : `${palette.warning('unreachable')} ${palette.dim(mcp.error ? `(${mcp.error})` : '')}`.trimEnd();
+      const clientSummary = legacyClients.length > 0
+        ? `${palette.warning(`${legacyClients.length} legacy`)} ${palette.dim(`(${legacyClients.map((c) => c.id).join(', ')})`)}`
+        : `${clients.filter((c) => c.usesVexonAiVn).length} on vexon.ai.vn · ${clients.filter((c) => c.exists).length}/${clients.length} configured`;
 
       const lines = [
         `${okMark} ${padEndVisible('Node.js', 10)}${palette.muted(`v${process.versions.node}`)}`,
         `${signedIn ? okMark : failMark} ${padEndVisible('Auth', 10)}${signedIn ? palette.success('OK') : palette.error('MISSING')}`,
         `${gateway.ok ? okMark : failMark} ${padEndVisible('Gateway', 10)}${gatewayDetail}`,
+        `${mcp.skipped ? palette.dim('○') : mcp.reachable ? okMark : warnMark} ${padEndVisible('MCP', 10)}${mcpDetail}`,
+        `${legacyClients.length > 0 ? warnMark : okMark} ${padEndVisible('Clients', 10)}${clientSummary}`,
         `${summary.modelCount > 0 ? okMark : failMark} ${padEndVisible('Models', 10)}${summary.providerCount} providers · ${summary.modelCount} models`,
       ];
       if (!healthy) {
         lines.push(palette.border('─'.repeat(Math.max(10, cardWidth - 4))));
         lines.push(`${palette.dim('Next: ')}${palette.accent(!signedIn ? 'vexon login' : summary.modelCount === 0 ? 'vexon sync' : 'Check network / gateway')}`);
+      } else if (legacyClients.length > 0) {
+        lines.push(palette.border('─'.repeat(Math.max(10, cardWidth - 4))));
+        lines.push(`${palette.dim('Migrate: ')}${palette.accent(`vexon setup ${legacyClients[0]?.id ?? 'codex'}`)}`);
       }
 
       const box = renderBox({
@@ -527,7 +658,48 @@ export async function runVexonCommand(
       return EXIT_CODE.ERROR;
     }
     const updateAvailable = compareSemver(latest.version, CLI_VERSION) > 0;
-    const updateCommand = `npm install -g ${NPM_PACKAGE_NAME}@${latest.channel}`;
+    const targetSpec = `${NPM_PACKAGE_NAME}@${latest.channel}`;
+    const updateCommand = `npm install -g ${targetSpec}`;
+    if (flags.install && !flags.check && updateAvailable) {
+      const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      try {
+        execFileSync(npmBin, ['install', '-g', targetSpec], {
+          encoding: 'utf8',
+          shell: process.platform === 'win32',
+          windowsHide: true,
+          stdio: flags.json ? 'pipe' : 'inherit',
+        });
+        if (flags.json) {
+          emitJson(rt, {
+            ok: true,
+            installed: true,
+            currentVersion: CLI_VERSION,
+            latestVersion: latest.version,
+            updateAvailable: false,
+            updateCommand,
+          });
+        } else {
+          rt.stdout(`${palette.success('✓')} Updated ${NPM_PACKAGE_NAME} from v${CLI_VERSION} to v${latest.version}.\n`);
+        }
+        return EXIT_CODE.OK;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (flags.json) {
+          emitJson(rt, {
+            ok: false,
+            installed: false,
+            currentVersion: CLI_VERSION,
+            latestVersion: latest.version,
+            updateAvailable,
+            updateCommand,
+            error: message,
+          });
+        } else {
+          rt.stderr(`${palette.error('✕')} Auto-update failed: ${message}\n${palette.dim('Run manually: ')}${palette.accent(updateCommand)}\n`);
+        }
+        return EXIT_CODE.ERROR;
+      }
+    }
     if (flags.json) {
       emitJson(rt, { ok: true, currentVersion: CLI_VERSION, latestVersion: latest.version, updateAvailable, updateCommand });
     } else if (updateAvailable) {
@@ -537,6 +709,7 @@ export async function runVexonCommand(
         lines: [
           palette.warning(rt.messages.updateAvailable),
           `${palette.dim('Run: ')}${palette.accent(updateCommand)}`,
+          `${palette.dim('Or:  ')}${palette.accent('vexon update --install')}`,
         ],
         width: cardWidth,
         borderColor: palette.border,

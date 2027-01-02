@@ -13,7 +13,15 @@ import {
   verifyOtpCode,
   type FetchFn,
 } from './api.js';
-import { maskApiKey, readConfig, resetConfig, validateApiKey, writeConfig } from './config.js';
+import {
+  buildMcpUrlCandidates,
+  canonicalizeMcpUrl,
+  maskApiKey,
+  readConfig,
+  resetConfig,
+  validateApiKey,
+  writeConfig,
+} from './config.js';
 import { resolveVexonPaths } from './paths.js';
 
 const tempDirs: string[] = [];
@@ -63,20 +71,33 @@ describe('config validation and persistence', () => {
 });
 
 describe('api gateway fallback and discovery', () => {
-  test('canonicalizes legacy Vexon gateway URLs to api.vexonshop.shop/v1 without duplicates', () => {
+  test('canonicalizes legacy Vexon gateway and MCP URLs to api.vexon.ai.vn with no legacy fallback', () => {
+    expect(buildBaseUrlCandidates('https://api.vexonshop.shop/v1/')).toEqual([
+      'https://api.vexon.ai.vn/v1',
+    ]);
     expect(buildBaseUrlCandidates('https://vexonshop.shop/v1/')).toEqual([
-      'https://api.vexonshop.shop/v1',
+      'https://api.vexon.ai.vn/v1',
     ]);
     expect(buildBaseUrlCandidates('https://vexon.luminostech.tech/v1')).toEqual([
-      'https://api.vexonshop.shop/v1',
+      'https://api.vexon.ai.vn/v1',
     ]);
     expect(buildBaseUrlCandidates('https://custom.example/v1/')).toEqual([
       'https://custom.example/v1',
-      'https://api.vexonshop.shop/v1',
+      'https://api.vexon.ai.vn/v1',
+    ]);
+    expect(canonicalizeMcpUrl('https://api.vexonshop.shop/mcp/')).toBe('https://api.vexon.ai.vn/mcp');
+    expect(canonicalizeMcpUrl('https://vexonshop.shop/mcp')).toBe('https://api.vexon.ai.vn/mcp');
+    expect(canonicalizeMcpUrl('https://vexon.luminostech.tech/mcp')).toBe('https://api.vexon.ai.vn/mcp');
+    expect(buildMcpUrlCandidates('https://api.vexonshop.shop/mcp', 'https://vexonshop.shop/v1')).toEqual([
+      'https://api.vexon.ai.vn/mcp',
+    ]);
+    expect(buildMcpUrlCandidates('https://custom.example/mcp')).toEqual([
+      'https://custom.example/mcp',
+      'https://api.vexon.ai.vn/mcp',
     ]);
   });
 
-  test('probeGateway probes api.vexonshop.shop/v1 only by default and falls back from custom URL', async () => {
+  test('probeGateway probes api.vexon.ai.vn/v1 directly and falls back from custom URL', async () => {
     const defaultSeen: string[] = [];
     const defaultFetch: FetchFn = async (url) => {
       defaultSeen.push(url);
@@ -85,13 +106,13 @@ describe('api gateway fallback and discovery', () => {
     const failed = await probeGateway({ fetchImpl: defaultFetch });
     expect(failed.ok).toBe(false);
     expect(defaultSeen).toEqual([
-      'https://api.vexonshop.shop/v1/pricing',
-      'https://api.vexonshop.shop/v1/models',
+      'https://api.vexon.ai.vn/v1/pricing',
+      'https://api.vexon.ai.vn/v1/models',
     ]);
 
     const fetchImpl: FetchFn = async (url) => {
       if (url.startsWith('https://custom.example/')) throw new Error('ECONNREFUSED');
-      if (url === 'https://api.vexonshop.shop/v1/pricing') {
+      if (url === 'https://api.vexon.ai.vn/v1/pricing') {
         return new Response(JSON.stringify({ models: {} }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -102,7 +123,7 @@ describe('api gateway fallback and discovery', () => {
 
     const result = await probeGateway({ preferredBaseUrl: 'https://custom.example/v1', fetchImpl });
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.baseUrl).toBe('https://api.vexonshop.shop/v1');
+    if (result.ok) expect(result.baseUrl).toBe('https://api.vexon.ai.vn/v1');
   });
 
   test('fetchModels merges /v1/models and array /v1/pricing', async () => {
@@ -122,7 +143,7 @@ describe('api gateway fallback and discovery', () => {
     const result = await fetchModels({ apiKey: 'sk-vexon-12345678', fetchImpl });
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.baseUrl).toBe('https://api.vexonshop.shop/v1');
+      expect(result.baseUrl).toBe('https://api.vexon.ai.vn/v1');
       expect(result.models[0]).toEqual({
         id: 'gpt-5',
         name: 'gpt-5',
@@ -215,11 +236,11 @@ describe('api gateway fallback and discovery', () => {
       return new Response('missing', { status: 404 });
     };
 
-    const req = await requestOtpCode({ email: 'dev@vexonshop.shop', fetchImpl });
+    const req = await requestOtpCode({ email: 'dev@vexon.ai.vn', fetchImpl });
     expect(req.ok).toBe(true);
-    const bad = await verifyOtpCode({ email: 'dev@vexonshop.shop', code: '12', fetchImpl });
+    const bad = await verifyOtpCode({ email: 'dev@vexon.ai.vn', code: '12', fetchImpl });
     expect(bad.ok).toBe(false);
-    const verified = await verifyOtpCode({ email: 'dev@vexonshop.shop', code: '123456', fetchImpl });
+    const verified = await verifyOtpCode({ email: 'dev@vexon.ai.vn', code: '123456', fetchImpl });
     expect(verified.ok).toBe(true);
     if (verified.ok) expect(Object.keys(verified.keys)).toEqual(['codex', 'anthropic']);
   });
@@ -242,7 +263,7 @@ describe('api gateway fallback and discovery', () => {
     const direct = await fetchVexonBalance({ apiKey: 'sk-vexon-1', fetchImpl: directFetch });
     expect(direct.ok).toBe(true);
     if (direct.ok) {
-      expect(direct.baseUrl).toBe('https://api.vexonshop.shop/v1');
+      expect(direct.baseUrl).toBe('https://api.vexon.ai.vn/v1');
       expect(direct.balance.balance).toBe(12.5);
       expect(direct.balance.transactions?.[0]?.model).toBe('gpt-5-codex');
       expect(direct.balance.lastTransaction?.delta).toBe(-0.025);

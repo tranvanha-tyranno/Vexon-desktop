@@ -68,6 +68,19 @@ try {
     if (statusJson.cliVersion !== manifest.version) {
       throw new Error(`${binName} status --json expected cliVersion ${manifest.version}, got ${statusJson.cliVersion}`);
     }
+    if (statusJson.baseUrl !== 'https://api.vexon.ai.vn/v1') {
+      throw new Error(`${binName} status --json expected baseUrl https://api.vexon.ai.vn/v1, got ${statusJson.baseUrl}`);
+    }
+
+    const setupListJson = JSON.parse(runCmd(exe, ['setup', 'list', '--json'], tempRoot, testEnv));
+    if (!setupListJson.ok || !Array.isArray(setupListJson.clients) || setupListJson.clients.length === 0) {
+      throw new Error(`${binName} setup list --json returned invalid clients payload`);
+    }
+
+    const configJson = JSON.parse(runCmd(exe, ['config', '--json'], tempRoot, testEnv));
+    if (!configJson.ok || configJson.baseUrl !== 'https://api.vexon.ai.vn/v1' || configJson.mcpUrl !== 'https://api.vexon.ai.vn/mcp') {
+      throw new Error(`${binName} config --json expected vexon.ai.vn URLs, got ${JSON.stringify(configJson)}`);
+    }
 
     let doctorOut = '';
     try {

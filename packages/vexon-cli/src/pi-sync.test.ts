@@ -47,7 +47,7 @@ describe('pi-sync', () => {
         providerId: 'vexon-anthropic',
         name: 'Vexon Anthropic',
         group: 'anthropic',
-        baseUrl: 'https://api.vexonshop.shop/v1',
+        baseUrl: 'https://api.vexon.ai.vn/v1',
         apiKey: 'sk-vexon-anth-1',
         models: [{ id: 'claude-sonnet', name: 'Claude Sonnet', inputPrice: 3, outputPrice: 15, cacheRead: 0.3, cacheWrite: 3.75 }],
       },
@@ -68,7 +68,7 @@ describe('pi-sync', () => {
 
     const models = JSON.parse(fs.readFileSync(paths.modelsFile, 'utf8'));
     expect(models.providers.ollama).toBeDefined();
-    expect(models.providers['vexon-codex'].baseUrl).toBe('https://api.vexonshop.shop/v1');
+    expect(models.providers['vexon-codex'].baseUrl).toBe('https://api.vexon.ai.vn/v1');
     expect(models.providers['vexon-codex'].apiKey).toBe('sk-vexon-codex-1');
     expect(models.providers['vexon-codex'].api).toBe('openai-completions');
     expect(models.providers['vexon-codex'].models[0].contextWindow).toBe(400000);
@@ -91,7 +91,7 @@ describe('pi-sync', () => {
     const registry = ModelRegistry.create(authStorage, paths.modelsFile);
     expect(registry.getError()).toBeUndefined();
     const codexModel = registry.find('vexon-codex', 'gpt-5');
-    expect(codexModel?.baseUrl).toBe('https://api.vexonshop.shop/v1');
+    expect(codexModel?.baseUrl).toBe('https://api.vexon.ai.vn/v1');
     expect(codexModel).toBeDefined();
     if (codexModel) {
       expect(await registry.getApiKeyAndHeaders(codexModel)).toEqual({
@@ -125,8 +125,9 @@ describe('pi-sync', () => {
     fs.writeFileSync(
       paths.configFile,
       JSON.stringify({
-        email: 'dev@vexonshop.shop',
+        email: 'dev@vexon.ai.vn',
         baseUrl: 'https://vexonshop.shop/v1',
+        mcpUrl: 'https://api.vexonshop.shop/mcp',
         keys: { codex: 'sk-vexon-codex-legacy' },
         apiKey: 'sk-vexon-codex-legacy',
       }),
@@ -168,12 +169,13 @@ describe('pi-sync', () => {
     expect(repairVexonAgentFiles(paths)).toBe(true);
 
     const config = JSON.parse(fs.readFileSync(paths.configFile, 'utf8'));
-    expect(config.baseUrl).toBe('https://api.vexonshop.shop/v1');
+    expect(config.baseUrl).toBe('https://api.vexon.ai.vn/v1');
+    expect(config.mcpUrl).toBe('https://api.vexon.ai.vn/mcp');
 
     const models = JSON.parse(fs.readFileSync(paths.modelsFile, 'utf8'));
-    expect(models.providers['vexon-codex'].baseUrl).toBe('https://api.vexonshop.shop/v1');
+    expect(models.providers['vexon-codex'].baseUrl).toBe('https://api.vexon.ai.vn/v1');
     expect(models.providers['vexon-codex'].apiKey).toBe('sk-vexon-codex-legacy');
-    expect(models.providers.vexon.baseUrl).toBe('https://api.vexonshop.shop/v1');
+    expect(models.providers.vexon.baseUrl).toBe('https://api.vexon.ai.vn/v1');
     expect(models.providers.vexon.apiKey).toBe('sk-vexon-codex-legacy');
 
     const settings = JSON.parse(fs.readFileSync(paths.settingsFile, 'utf8'));
